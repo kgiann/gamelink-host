@@ -27,6 +27,7 @@
 #include "entry_handler.h"
 #include "file_handler.h"
 #include "gamelink/stream_shell.h"
+#include "gamelink/virtual_display.h"
 #include "logging.h"
 #include "nvhttp.h"
 #include "platform/common.h"
@@ -2013,6 +2014,7 @@ namespace config {
     }
 
     gamelink::shell::apply_config(vars, gamelink::shell::config);
+    gamelink::vdisplay::apply_config(vars, gamelink::vdisplay::config);
     gamelink::shell::take_bool(vars, "gamelink_pad_swap_face_buttons"sv, input.gamelink_pad_swap_face_buttons);
 
     if (sunshine.min_log_level <= 3) {

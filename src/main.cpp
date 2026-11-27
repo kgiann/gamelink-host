@@ -36,6 +36,7 @@
 #include "display_device.h"
 #include "entry_handler.h"
 #include "gamelink/stream_shell.h"
+#include "gamelink/virtual_display.h"
 #include "globals.h"
 #include "httpcommon.h"
 #include "logging.h"
@@ -288,6 +289,10 @@ int main(int argc, char *argv[]) {
 #ifdef _WIN32
   config::select_all_gamepad_drivers_if_licensed(lvh::get_license_status().license.licensed());
 #endif
+
+  // GameLink: before the display device guard, so its startup revert can remove a virtual display left by a crash,
+  // and so the display is removed only after the layout is reverted at shutdown.
+  auto gamelink_vdisplay_deinit_guard = gamelink::vdisplay::init(platf::appdata() / "gamelink_vdisplay.state");
 
   // Adding guard here first as it also performs recovery after crash,
   // otherwise people could theoretically end up without display output.
