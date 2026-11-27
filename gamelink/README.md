@@ -42,8 +42,144 @@ GAMELINK_BROADCAST=192.0.2.255
 
 The same variables set in the environment take the place of the file.
 
+Run the unit tests too with `--tests` (turns on `BUILD_TESTS` in g1's build directory and runs `test_sunshine`
+afterwards), or a subset with `--filter=GameLink*`. Over SSH there is no desktop, and the display and encoder tests
+crash `test_sunshine`; skip them with
+`--filter=-PlatformTestSuite.*:EncoderVariants/*:*Encoder*:*Display*:*Capture*`.
+
 ## Changelog and to-do
 
 `gamelink/CHANGELOG.md` records GameLink's changes on top of upstream, newest first: add an entry with every change
 (what was wrong or missing, what changed with the files or identifiers involved, how it was checked).
 `gamelink/TODO.md` is the to-do list; it is maintained by hand, so tick items off but do not restructure it.
+
+## Stream shell options
+
+GameLink adds these `gamelink.conf` options (code in `src/gamelink/stream_shell.*` and
+`src/platform/windows/gamelink_shell.*`). They all default to off, so a config without them behaves like upstream.
+They are not in the web UI, but the web UI keeps them when it saves the config. They take effect when the first client
+connects and are undone when the last one disconnects.
+
+| Option                         | Default    | Effect                                                                                     |
+|--------------------------------|------------|--------------------------------------------------------------------------------------------|
+| `gamelink_hide_cursor`         | `disabled` | Keep the cursor out of the stream; on Windows also blank the system cursors.                |
+| `gamelink_hide_taskbar`        | `disabled` | Hide `Shell_TrayWnd` and every `Shell_SecondaryTrayWnd`, and keep them hidden. Windows.     |
+| `gamelink_focus_steam`         | `disabled` | Park the cursor and reopen Big Picture in front on the streamed display.                    |
+| `gamelink_keep_focus`          | `disabled` | Bring the game or Big Picture back when the desktop stays in front while streaming.         |
+| `gamelink_sleep_on_disconnect` | `disabled` | Sleep the host after the last client disconnects, unless one reconnects first. Windows.     |
+| `gamelink_sleep_delay`         | `30`       | Seconds (0 to 3600) to wait before that sleep.                                             |
+
+Details:
+
+- **Cursor:** turns off the host's internal cursor drawing (`display_cursor`), the same switch as the cursor toggle
+  shortcut. That is not enough once some games are running, because their cursor ends up in the captured frame, so on
+  Windows it also replaces the system cursors with blank ones (`SetSystemCursor`), as the old prep script did, and puts
+  copies of the originals back on stop. `gamelink_shell.state` lists `system_cursor` meanwhile; after a crash, startup
+  reloads the cursor scheme with `SPI_SETCURSORS`. A game that draws its own cursor sprite still shows it.
+- **Taskbar:** a helper thread on the `Default` desktop hides the taskbars, then re-hides them as soon as Explorer shows
+  one (a `EVENT_OBJECT_SHOW` hook), when Explorer restarts (`TaskbarCreated`) and every second as a fallback. While the
+  taskbar is hidden, `gamelink_shell.state` exists in the config directory. At startup the host shows the taskbar
+  if that file exists or the option is on, so a crash or a killed process never leaves it hidden for longer than the
+  restart of the host. The host runs as `SYSTEM` in the console session (session 1 on g1, same as Explorer), which is
+  what makes these window calls possible from the service.
+- **Steam focus:** the streamed display is the one `output_name` maps to, or the primary display. If a game is
+  running (a fullscreen window that is not Steam's is in front, or Steam's `RunningAppID` for the console user is set,
+  which also catches a game left in the background after a wake), it does nothing. Otherwise it moves the
+  cursor to the right edge of the streamed display, closes Big Picture (`steam://close/bigpicture`) and reopens it so it
+  opens there, then retries bringing it to the front for 20 s. Games that open on the monitor under the cursor or where
+  Big Picture is then use the streamed display; a game that remembers its own monitor can still pick another one while
+  a physical monitor is on (set its display to Auto or primary). To get past Windows' foreground lock it tries
+  `SetForegroundWindow`, then attaching to the foreground thread's input, then a synthetic Alt tap.
+- **Keep focus:** while a client is connected a watchdog looks at the foreground window every second. It remembers the
+  last application window in front (the game, its launcher, a dialog). When the desktop, the taskbar or Explorer (or no
+  window) has been in front for 5 s, it brings that window back, or Big Picture if it is gone, hidden or minimised, as
+  when a game hangs while quitting. It never takes the foreground from an application or from Steam, so Steam's overlay
+  and dialogs still work; a local user clicking the desktop during a stream gets Big Picture back after 5 s.
+- **Sleep:** `SetSuspendState` (sleep, not hibernate, wake events allowed so Wake-on-LAN keeps working). A client's launch or
+  resume request during the grace period cancels it, before its stream starts; the log says `GameLink: sleep cancelled`.
+- **Client detection:** `/serverinfo` always has `<GameLinkVersion>1</GameLinkVersion>` and
+  `<GameLinkFeatures>` with the enabled features, for example `cursor,taskbar,steam_focus,keep_focus,sleep` (empty if none).
+
+These replace `C:\Scripts\SteamPrepare.ps1`, `SteamReset.ps1`, `HideTaskbar.ps1`, `HideSystemCursor.ps1` and
+`FocusSteam.ps1` on g1. The g1 config for GameLink is:
+
+```
+gamelink_hide_cursor = enabled
+gamelink_hide_taskbar = enabled
+gamelink_focus_steam = enabled
+gamelink_keep_focus = enabled
+gamelink_sleep_on_disconnect = enabled
+gamelink_sleep_delay = 30
+dd_configuration_option = ensure_only_display
+dd_config_revert_on_disconnect = enabled
+```
+
+`ensure_only_display` switches the physical monitor off while a client is connected. With it left on
+(`ensure_primary`), Steam reopens Big Picture on the physical monitor even when the virtual display is primary and the
+cursor is on it, and games launched from Big Picture follow it there.
+
+## Running GameLink on g1
+
+GameLink builds as `gamelink.exe` with the service wrapper `tools\gamelinksvc.exe`, registered as `GameLinkService`
+(names in `gamelink/cmake/branding.cmake`). It reads `config\gamelink.conf`, `apps.json`, `gamelink_state.json`
+(paired clients, web UI login) and `credentials\` next to the exe, logs to `config\gamelink.log`, and finds `assets\`
+relative to its working directory, which the service sets to the install folder. The exe links only Windows DLLs.
+
+g1 runs it from `C:\Program Files\GameLink` since 2026-11-27. Stock Sunshine stays installed in
+`C:\Program Files\Sunshine` with `SunshineService` stopped and disabled, so going back is a service switch.
+
+### Virtual HID Broker
+
+`main` needs Virtual HID Broker `2026.914.1218.10` or newer (`LIBVIRTUALHID_MINIMUM_VERSION` in `CMakeLists.txt`);
+g1 has exactly that. Its MSI installs silently only if the driver catalog's signer is already in
+`LocalMachine\TrustedPublisher`. LizardByte signs with short-lived "David Lane" certificates, so each release may bring a
+new one: without it `pnputil` fails with "publisher ... not yet established as trusted", the MSI returns 1603 and its
+rollback leaves the old driver and broker removed. Either run the MSI interactively and accept the prompt, or add the
+signer of `drivers\windows\libvirtualhid.cat` (from `msiexec /a` extraction) to `TrustedPublisher` first. The driver
+script's transcript is `C:\ProgramData\libvirtualhid\install-driver.log`.
+
+The `Reset-LibVirtualHID` scheduled task (restarts the driver, broker and `SunshineService` on boot and wake) is disabled:
+the new driver has the resume fix, and the task would fail on the disabled `SunshineService` before re-enabling
+Ethernet. If controllers stop working after a wake, fix that in GameLink rather than re-enabling the task as it is.
+
+### Deploy an update
+
+After `remote-build.sh`, from an elevated PowerShell on g1:
+
+```powershell
+$src = 'C:\Users\kgiann\code\gamelink-host\build'
+$dst = 'C:\Program Files\GameLink'
+Stop-Service GameLinkService
+Copy-Item "$src\gamelink.exe" $dst -Force
+Copy-Item "$src\tools\gamelinksvc.exe" "$dst\tools" -Force
+Remove-Item "$dst\assets" -Recurse -Force
+Copy-Item "$src\assets" "$dst\assets" -Recurse
+Start-Service GameLinkService
+```
+
+The first install also created the folder, copied the stock config (`sunshine.conf` to `gamelink.conf`,
+`sunshine_state.json` to `gamelink_state.json`, `apps.json`, `credentials\`), turned on the stream shell options,
+emptied the app's `prep-cmd`, dropped `global_prep_cmd`, added an inbound firewall rule "GameLink" for `gamelink.exe`,
+and registered the service:
+
+```powershell
+New-Service -Name GameLinkService -DisplayName 'GameLink Service' -StartupType Automatic `
+  -BinaryPathName '"C:\Program Files\GameLink\tools\gamelinksvc.exe"'
+```
+
+Backups of the stock config, the task definition and the install logs are in `C:\Users\kgiann\gamelink-backup\`.
+Check a deploy with `curl http://g1.lan:47989/serverinfo` (look for `GameLinkVersion`) and `GameLink:` lines in the log.
+
+### Go back to stock Sunshine
+
+```powershell
+Stop-Service GameLinkService
+Set-Service GameLinkService -StartupType Disabled
+Set-Service SunshineService -StartupType Automatic
+Start-Service SunshineService
+```
+
+Stock Sunshine still has its own config with the old prep-cmd scripts. Stock 2026.906 was built for the older broker,
+so if controllers misbehave there, update stock Sunshine to 2026.914 or later. Re-enable `Reset-LibVirtualHID` only with
+stock Sunshine. If a crash ever leaves the taskbar hidden while the host is not running, restarting Explorer brings it
+back.

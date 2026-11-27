@@ -1,12 +1,12 @@
 [main]
 - [ ] Plan v2 (https://claude.ai/artifact/NhRoCMHutoXNtSzQmybxzZ, tab "Plan v2")
-  - [ ] Phase 0: run the fork on g1 in place of stock Sunshine, with the current `libvirtualhid` driver
-  - [ ] Phase 1: native stream shell (cursor out of the capture, taskbar hidden, Steam focused, sleep on disconnect, `/serverinfo` tag)
+  - [x] Phase 0: run the fork on g1 in place of stock Sunshine, with the current `libvirtualhid` driver
+  - [x] Phase 1: native stream shell (cursor out of the capture, taskbar hidden, Steam focused, sleep on disconnect, `/serverinfo` tag)
   - [ ] Phase 2: host on `gamepad = auto`; two pads at once; retire the `Reset-LibVirtualHID` task on g1
   - [ ] Phase 3: controller backend spike (`libvirtualgamepad`, battery shown in Steam, no licence)
   - [ ] Phase 4: built-in virtual display at the client's mode
   - [ ] Phase 5: host actions API with per-client permissions
   - [ ] Phase 6: Steam session endpoints
 - [ ] g1
-  - [ ] Remove `C:\Scripts` prep-cmds once phase 1 is in use
+  - [x] Remove `C:\Scripts` prep-cmds once phase 1 is in use
   - [ ] Uninstall the MTT Virtual Display Driver once phase 4 is in use
