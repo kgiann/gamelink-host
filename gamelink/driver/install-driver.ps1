@@ -6,7 +6,8 @@
   1. Trusts the package's self-signed code signing certificate (LocalMachine Root and
      TrustedPublisher). The certificate is limited to code signing.
   2. Adds the driver package to the driver store.
-  3. Creates the four pad nodes (ROOT\GAMELINKPAD\0000-0003) with gamelinkpadctl and leaves them
+  3. Creates the twelve pad nodes (ROOT\GAMELINKPAD\0000-0011: four each of Switch Pro, DualSense
+     and Xbox) with gamelinkpadctl and leaves them
      disabled; the GameLink host enables a node while a client's controller is connected.
 
 .PARAMETER PackageDir

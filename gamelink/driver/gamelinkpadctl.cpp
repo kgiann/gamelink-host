@@ -3,7 +3,7 @@
  * @brief `gamelinkpadctl`: create, remove and test GameLink pad device nodes.
  *
  * @details Run elevated. Commands:
- *   - `install`: create the pad nodes (slots 0-3), install the driver on them and disable them.
+ *   - `install`: create the pad nodes (0-3 Switch Pro, 4-7 DualSense, 8-11 Xbox), install the driver on them and disable them.
  *   - `remove`: remove the pad nodes.
  *   - `status`: show each slot's node state and HID path.
  *   - `enable N` / `disable N`: enable or disable one slot.

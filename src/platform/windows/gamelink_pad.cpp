@@ -1,6 +1,6 @@
 /**
  * @file src/platform/windows/gamelink_pad.cpp
- * @brief GameLink pad gamepad backend: Switch Pro Controllers that Steam sees as Bluetooth pads.
+ * @brief GameLink pad gamepad backend: controllers that Steam sees as Bluetooth pads.
  */
 // local includes
 #include "gamelink_pad.h"
@@ -81,6 +81,28 @@ namespace gamelink::pad {
     return std::make_unique<device_slot_ops_t>();
   }
 
+  kind_e kind_for(std::string_view gamepad, const platf::gamepad_arrival_t &metadata) {
+    if (gamepad == "switch"sv) {
+      return kind_e::switch_pro;
+    }
+    if (gamepad == "ds4"sv || gamepad == "ds5"sv) {
+      return kind_e::dualsense;
+    }
+    if (gamepad == "x360"sv || gamepad == "xone"sv || gamepad == "xseries"sv) {
+      return kind_e::xbox;
+    }
+    switch (metadata.type) {
+      case LI_CTYPE_NINTENDO:
+        return kind_e::switch_pro;
+      case LI_CTYPE_XBOX:
+        return kind_e::xbox;
+      default:
+        // PlayStation pads, and pads the client could not identify: the DualSense carries everything Moonlight
+        // can send (gyro, touchpad, battery).
+        return kind_e::dualsense;
+    }
+  }
+
   backend_t::backend_t(std::unique_ptr<slot_ops_t> ops, bool start_worker):
       ops_ {std::move(ops)} {
     for (unsigned slot = 0; slot < slot_count; ++slot) {
@@ -93,7 +115,13 @@ namespace gamelink::pad {
       slots_[slot].enabled = ops_->node_enabled(slot);
     }
     if (available_) {
-      BOOST_LOG(info) << "GameLink pad: driver found, pads will be Bluetooth Switch Pro Controllers"sv;
+      BOOST_LOG(info) << "GameLink pad: driver found, pads will be Bluetooth controllers"sv;
+      for (unsigned kind = 0; kind < kind_count; ++kind) {
+        if (!ops_->node_exists(first_node(static_cast<kind_e>(kind)))) {
+          BOOST_LOG(warning) << "GameLink pad: no "sv << kind_name(static_cast<kind_e>(kind))
+                             << " nodes; reinstall the GameLink pad driver to add them. Those pads use another kind."sv;
+        }
+      }
     } else {
       BOOST_LOG(warning) << "GameLink pad: driver not installed (no ROOT\\GAMELINKPAD nodes); falling back to the other gamepad drivers"sv;
     }
@@ -136,30 +164,43 @@ namespace gamelink::pad {
         return 0;
       }
     }
-    for (unsigned slot = 0; slot < slot_count; ++slot) {
-      auto &s = slots_[slot];
-      if (s.active || !ops_->node_exists(slot)) {
-        continue;
-      }
-      s.active = true;
-      s.global_index = id.globalIndex;
-      s.client_index = id.clientRelativeIndex;
-      s.feedback_queue = std::move(feedback_queue);
-      s.state = host_state_t {};
-      s.last_feedback = feedback_t {};
-      s.timeout_logged = false;
-      ++s.generation;
-      if (s.feedback_queue) {
-        s.feedback_queue->raise(platf::gamepad_feedback_msg_t::make_motion_event_state(s.client_index, LI_MOTION_TYPE_ACCEL, motion_report_rate));
-        s.feedback_queue->raise(platf::gamepad_feedback_msg_t::make_motion_event_state(s.client_index, LI_MOTION_TYPE_GYRO, motion_report_rate));
-      }
-      BOOST_LOG(info) << "Gamepad "sv << id.globalIndex << " will be a GameLink pad (Bluetooth Switch Pro Controller) in slot "sv << slot
-                      << " (client type "sv << static_cast<int>(metadata.type) << ')';
-      lock.unlock();
-      wake_.notify_all();
-      return 0;
+    // The wanted kind first, then the others, so a controller stays a GameLink pad while any node is free.
+    const kind_e wanted = kind_for(gamepad_profile_, metadata);
+    std::array<kind_e, kind_count> order {wanted, kind_e::dualsense, kind_e::switch_pro};
+    if (wanted == kind_e::dualsense) {
+      order = {kind_e::dualsense, kind_e::switch_pro, kind_e::xbox};
+    } else if (wanted == kind_e::switch_pro) {
+      order = {kind_e::switch_pro, kind_e::dualsense, kind_e::xbox};
     }
-    BOOST_LOG(warning) << "GameLink pad: all "sv << slot_count << " slots are taken; gamepad "sv << id.globalIndex << " uses another driver"sv;
+    for (const auto kind : order) {
+      for (unsigned slot = first_node(kind); slot < first_node(kind) + slots_per_kind; ++slot) {
+        auto &s = slots_[slot];
+        if (s.active || !ops_->node_exists(slot)) {
+          continue;
+        }
+        s.active = true;
+        s.global_index = id.globalIndex;
+        s.client_index = id.clientRelativeIndex;
+        s.feedback_queue = std::move(feedback_queue);
+        s.state = resting_state(kind);
+        s.last_feedback = feedback_t {};
+        s.timeout_logged = false;
+        ++s.generation;
+        if (s.feedback_queue && kind != kind_e::xbox) {
+          s.feedback_queue->raise(platf::gamepad_feedback_msg_t::make_motion_event_state(s.client_index, LI_MOTION_TYPE_ACCEL, motion_report_rate));
+          s.feedback_queue->raise(platf::gamepad_feedback_msg_t::make_motion_event_state(s.client_index, LI_MOTION_TYPE_GYRO, motion_report_rate));
+        }
+        BOOST_LOG(info) << "Gamepad "sv << id.globalIndex << " will be a GameLink pad (Bluetooth "sv << kind_name(kind) << ") in slot "sv << slot
+                        << " (client type "sv << static_cast<int>(metadata.type) << ", gamepad = "sv << gamepad_profile_ << ')';
+        if (kind != wanted) {
+          BOOST_LOG(warning) << "GameLink pad: no free "sv << kind_name(wanted) << " node for gamepad "sv << id.globalIndex;
+        }
+        lock.unlock();
+        wake_.notify_all();
+        return 0;
+      }
+    }
+    BOOST_LOG(warning) << "GameLink pad: all pad nodes are taken; gamepad "sv << id.globalIndex << " uses another driver"sv;
     return -1;
   }
 
@@ -218,7 +259,7 @@ namespace gamelink::pad {
         ++s.generation;
         if (s.open) {
           // Neutral state first, so nothing stays held while Windows tears the pad down.
-          ops_->send_state(slot, host_state_t {});
+          ops_->send_state(slot, resting_state(kind_of_node(slot)));
           ops_->close(slot);
           s.open = false;
         }
@@ -242,15 +283,21 @@ namespace gamelink::pad {
     swap_face_buttons_ = enabled;
   }
 
+  void backend_t::set_gamepad_profile(std::string gamepad) {
+    std::lock_guard lock {mutex_};
+    gamepad_profile_ = gamepad.empty() ? "auto"s : std::move(gamepad);
+  }
+
   void backend_t::update(int nr, const platf::gamepad_state_t &state) {
-    const std::uint32_t buttons = swap_face_buttons_ ? swap_face_buttons(state.buttonFlags) : state.buttonFlags;
     std::lock_guard lock {mutex_};
     for (unsigned slot = 0; slot < slot_count; ++slot) {
       auto &s = slots_[slot];
       if (!s.active || s.global_index != nr) {
         continue;
       }
-      s.state.buttons = buttons;
+      // Only Nintendo prints A and B the other way round from the button positions.
+      const bool swap = swap_face_buttons_ && kind_of_node(slot) == kind_e::switch_pro;
+      s.state.buttons = swap ? swap_face_buttons(state.buttonFlags) : state.buttonFlags;
       s.state.left_trigger = state.lt;
       s.state.right_trigger = state.rt;
       s.state.left_x = state.lsX;
@@ -262,14 +309,14 @@ namespace gamelink::pad {
   }
 
   void backend_t::motion(const platf::gamepad_motion_t &motion) {
-    const auto counts = motion_to_device(motion.motionType, motion.x, motion.y, motion.z);
-    if (!counts) {
-      return;
-    }
     std::lock_guard lock {mutex_};
     for (unsigned slot = 0; slot < slot_count; ++slot) {
       auto &s = slots_[slot];
       if (!s.active || s.global_index != motion.id.globalIndex) {
+        continue;
+      }
+      const auto counts = motion_to_device(kind_of_node(slot), motion.motionType, motion.x, motion.y, motion.z);
+      if (!counts) {
         continue;
       }
       (motion.motionType == LI_MOTION_TYPE_ACCEL ? s.state.accel : s.state.gyro) = *counts;

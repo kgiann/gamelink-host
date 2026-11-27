@@ -20,10 +20,10 @@
 #include <windows.h>
 
 // local includes
-#include "src/gamelink/pad/switch_pro.h"
+#include "src/gamelink/pad/pad.h"
 
 namespace gamelink::pad::win {
-  inline constexpr unsigned max_slots = 4;  ///< Pad slots the host manages.
+  inline constexpr unsigned max_slots = node_count;  ///< Pad device nodes: four per kind (Switch Pro, DualSense, Xbox).
   inline constexpr wchar_t hardware_id[] = L"ROOT\\GAMELINKPAD";  ///< Hardware ID the driver INF matches.
   inline constexpr wchar_t compatible_id[] = L"GAMELINKPAD\\BTHENUM";  ///< Marks the pads as Bluetooth for SDL.
 

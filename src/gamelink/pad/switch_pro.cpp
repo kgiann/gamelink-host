@@ -1,6 +1,6 @@
 /**
  * @file src/gamelink/pad/switch_pro.cpp
- * @brief Switch Pro Controller protocol shared by the GameLink pad driver and the host.
+ * @brief GameLink pad: the Switch Pro Controller's Bluetooth protocol.
  *
  * @details Calibration data, the rumble amplitude table, motion scaling and the positional button
  * mapping are adapted from Nonary/libvirtualgamepad (driver/src/switch_pro.cpp),
@@ -24,7 +24,6 @@
 
 namespace gamelink::pad {
   namespace {
-    constexpr std::uint8_t feature_version = 1;  ///< Layout version of the GameLink feature reports.
     constexpr std::size_t max_queued_reports = 16;  ///< Reports kept for a reader that has fallen behind.
 
     // Right status byte of the 0x30 report.
@@ -157,34 +156,6 @@ namespace gamelink::pad {
       64315,
       65535
     };
-
-    /**
-     * @brief Store a 16-bit value little-endian.
-     * @param out Destination.
-     * @param value The value.
-     */
-    void put_u16(std::uint8_t *out, std::uint16_t value) {
-      out[0] = static_cast<std::uint8_t>(value & 0xFF);
-      out[1] = static_cast<std::uint8_t>(value >> 8);
-    }
-
-    /**
-     * @brief Load a little-endian 16-bit value.
-     * @param in Source.
-     * @return The value.
-     */
-    std::uint16_t get_u16(const std::uint8_t *in) {
-      return static_cast<std::uint16_t>(in[0] | (in[1] << 8));
-    }
-
-    /**
-     * @brief Saturate a 64-bit value to the int16 range.
-     * @param value The value.
-     * @return The saturated value.
-     */
-    std::int16_t clamp_i16(std::int64_t value) {
-      return static_cast<std::int16_t>(std::clamp<std::int64_t>(value, INT16_MIN, INT16_MAX));
-    }
 
     /**
      * @brief Map a signed normalised axis onto the 12-bit stick range around centre.
@@ -332,97 +303,7 @@ namespace gamelink::pad {
     }
   }  // namespace
 
-  std::array<std::uint8_t, feature_report_size> encode_host_state(const host_state_t &state) {
-    std::array<std::uint8_t, feature_report_size> out {};
-    out[0] = feature_host_state;
-    out[1] = feature_version;
-    out[2] = static_cast<std::uint8_t>(state.buttons & 0xFF);
-    out[3] = static_cast<std::uint8_t>((state.buttons >> 8) & 0xFF);
-    out[4] = static_cast<std::uint8_t>((state.buttons >> 16) & 0xFF);
-    out[5] = static_cast<std::uint8_t>((state.buttons >> 24) & 0xFF);
-    out[6] = state.left_trigger;
-    out[7] = state.right_trigger;
-    put_u16(&out[8], static_cast<std::uint16_t>(state.left_x));
-    put_u16(&out[10], static_cast<std::uint16_t>(state.left_y));
-    put_u16(&out[12], static_cast<std::uint16_t>(state.right_x));
-    put_u16(&out[14], static_cast<std::uint16_t>(state.right_y));
-    for (int axis = 0; axis < 3; ++axis) {
-      put_u16(&out[16 + axis * 2], static_cast<std::uint16_t>(state.accel[axis]));
-      put_u16(&out[22 + axis * 2], static_cast<std::uint16_t>(state.gyro[axis]));
-    }
-    out[28] = state.battery_percent;
-    out[29] = state.battery_state;
-    return out;
-  }
-
-  std::optional<host_state_t> decode_host_state(const std::uint8_t *data, std::size_t size) {
-    if (data == nullptr || size < 30 || data[0] != feature_host_state || data[1] != feature_version) {
-      return std::nullopt;
-    }
-    host_state_t state;
-    state.buttons = static_cast<std::uint32_t>(data[2]) | (static_cast<std::uint32_t>(data[3]) << 8) |
-                    (static_cast<std::uint32_t>(data[4]) << 16) | (static_cast<std::uint32_t>(data[5]) << 24);
-    state.left_trigger = data[6];
-    state.right_trigger = data[7];
-    state.left_x = static_cast<std::int16_t>(get_u16(&data[8]));
-    state.left_y = static_cast<std::int16_t>(get_u16(&data[10]));
-    state.right_x = static_cast<std::int16_t>(get_u16(&data[12]));
-    state.right_y = static_cast<std::int16_t>(get_u16(&data[14]));
-    for (int axis = 0; axis < 3; ++axis) {
-      state.accel[axis] = static_cast<std::int16_t>(get_u16(&data[16 + axis * 2]));
-      state.gyro[axis] = static_cast<std::int16_t>(get_u16(&data[22 + axis * 2]));
-    }
-    state.battery_percent = data[28];
-    state.battery_state = data[29];
-    return state;
-  }
-
-  std::array<std::uint8_t, feature_report_size> encode_feedback(const feedback_t &feedback) {
-    std::array<std::uint8_t, feature_report_size> out {};
-    out[0] = feature_feedback;
-    out[1] = feature_version;
-    put_u16(&out[2], feedback.low_frequency);
-    put_u16(&out[4], feedback.high_frequency);
-    out[6] = feedback.player_lights;
-    out[7] = static_cast<std::uint8_t>((feedback.imu_enabled ? 0x01 : 0x00) | (feedback.full_mode ? 0x02 : 0x00));
-    return out;
-  }
-
-  std::optional<feedback_t> decode_feedback(const std::uint8_t *data, std::size_t size) {
-    if (data == nullptr || size < 8 || data[0] != feature_feedback || data[1] != feature_version) {
-      return std::nullopt;
-    }
-    feedback_t feedback;
-    feedback.low_frequency = get_u16(&data[2]);
-    feedback.high_frequency = get_u16(&data[4]);
-    feedback.player_lights = data[6];
-    feedback.imu_enabled = data[7] & 0x01;
-    feedback.full_mode = data[7] & 0x02;
-    return feedback;
-  }
-
-  std::array<std::uint8_t, feature_report_size> encode_unplug() {
-    std::array<std::uint8_t, feature_report_size> out {};
-    out[0] = feature_unplug;
-    out[1] = feature_version;
-    return out;
-  }
-
-  bool is_unplug(const std::uint8_t *data, std::size_t size) {
-    return data != nullptr && size >= 2 && data[0] == feature_unplug && data[1] == feature_version;
-  }
-
-  std::uint32_t swap_face_buttons(std::uint32_t buttons) {
-    constexpr std::uint32_t face = button_a | button_b | button_x | button_y;
-    std::uint32_t result = buttons & ~face;
-    result |= (buttons & button_a) ? button_b : 0;
-    result |= (buttons & button_b) ? button_a : 0;
-    result |= (buttons & button_x) ? button_y : 0;
-    result |= (buttons & button_y) ? button_x : 0;
-    return result;
-  }
-
-  std::optional<std::array<std::int16_t, 3>> motion_to_device(std::uint8_t type, float x, float y, float z) {
+  std::optional<std::array<std::int16_t, 3>> switch_pro_motion_to_device(std::uint8_t type, float x, float y, float z) {
     // Moonlight sends m/s^2 and deg/s; work in thousandths so the integer scaling below matches the calibration.
     const auto milli = [](float value) {
       return std::llround(static_cast<double>(value) * 1000.0);
@@ -444,7 +325,7 @@ namespace gamelink::pad {
     return std::array<std::int16_t, 3> {convert(-milli(z)), convert(-milli(x)), convert(milli(y))};
   }
 
-  const std::vector<std::uint8_t> &report_descriptor() {
+  const std::vector<std::uint8_t> &switch_pro_report_descriptor() {
     static const std::vector<std::uint8_t> descriptor = [] {
       std::vector<std::uint8_t> d = {
         0x05,
@@ -559,26 +440,20 @@ namespace gamelink::pad {
     return descriptor;
   }
 
-  std::array<std::uint8_t, 6> device_address(unsigned slot) {
-    // Locally administered, so it cannot collide with a real controller.
-    return {0x02, 0x47, 0x4C, 0x50, 0x41, static_cast<std::uint8_t>(slot & 0x0F)};
+  switch_pro_t::switch_pro_t(unsigned slot):
+      slot_ {slot & 0x0F},
+      state_ {resting_state(kind_e::switch_pro)} {
   }
 
-  std::wstring serial_number(unsigned slot) {
-    static constexpr wchar_t digits[] = L"0123456789abcdef";
-    std::wstring serial;
-    for (const auto byte : device_address(slot)) {
-      serial.push_back(digits[byte >> 4]);
-      serial.push_back(digits[byte & 0x0F]);
-    }
-    return serial;
+  const std::vector<std::uint8_t> &switch_pro_t::report_descriptor() const {
+    return switch_pro_report_descriptor();
   }
 
-  device_t::device_t(unsigned slot):
-      slot_ {slot & 0x0F} {
+  std::wstring switch_pro_t::serial() const {
+    return serial_number(slot_);
   }
 
-  void device_t::set_host_state(const host_state_t &state) {
+  void switch_pro_t::set_host_state(const host_state_t &state) {
     const bool controls_changed = state.buttons != state_.buttons || state.left_trigger != state_.left_trigger ||
                                   state.right_trigger != state_.right_trigger || state.left_x != state_.left_x ||
                                   state.left_y != state_.left_y || state.right_x != state_.right_x ||
@@ -593,7 +468,7 @@ namespace gamelink::pad {
     }
   }
 
-  bool device_t::handle_output(const std::uint8_t *data, std::size_t size) {
+  bool switch_pro_t::handle_output(const std::uint8_t *data, std::size_t size) {
     if (data == nullptr || size < 10) {
       return false;
     }
@@ -611,7 +486,7 @@ namespace gamelink::pad {
     return false;
   }
 
-  void device_t::tick() {
+  void switch_pro_t::tick() {
     if (full_mode_) {
       if (queue_.empty()) {
         queue_full_report();
@@ -627,7 +502,7 @@ namespace gamelink::pad {
     }
   }
 
-  std::optional<std::vector<std::uint8_t>> device_t::next_report() {
+  std::optional<std::vector<std::uint8_t>> switch_pro_t::next_report() {
     if (queue_.empty()) {
       return std::nullopt;
     }
@@ -636,7 +511,7 @@ namespace gamelink::pad {
     return report;
   }
 
-  feedback_t device_t::feedback() const {
+  feedback_t switch_pro_t::feedback() const {
     feedback_t feedback;
     feedback.low_frequency = low_frequency_;
     feedback.high_frequency = high_frequency_;
@@ -646,15 +521,15 @@ namespace gamelink::pad {
     return feedback;
   }
 
-  const host_state_t &device_t::host_state() const {
+  const host_state_t &switch_pro_t::host_state() const {
     return state_;
   }
 
-  std::size_t device_t::queued() const {
+  std::size_t switch_pro_t::queued() const {
     return queue_.size();
   }
 
-  void device_t::write_state(std::uint8_t *report) {
+  void switch_pro_t::write_state(std::uint8_t *report) {
     timer_ = static_cast<std::uint8_t>(timer_ + 1);
     report[1] = timer_;
     report[2] = battery_byte(state_);
@@ -694,7 +569,7 @@ namespace gamelink::pad {
     report[12] = 0x0C;  // Vibrator input report.
   }
 
-  std::array<std::uint8_t, input_report_size> device_t::full_report() {
+  std::array<std::uint8_t, input_report_size> switch_pro_t::full_report() {
     std::array<std::uint8_t, input_report_size> report {};
     report[0] = report_full;
     write_state(report.data());
@@ -711,7 +586,7 @@ namespace gamelink::pad {
     return report;
   }
 
-  std::array<std::uint8_t, simple_report_size> device_t::simple_report() const {
+  std::array<std::uint8_t, simple_report_size> switch_pro_t::simple_report() const {
     std::array<std::uint8_t, simple_report_size> report {};
     const auto b = state_.buttons;
     report[0] = report_simple;
@@ -741,7 +616,7 @@ namespace gamelink::pad {
     return report;
   }
 
-  void device_t::queue(const std::uint8_t *data, std::size_t size) {
+  void switch_pro_t::queue(const std::uint8_t *data, std::size_t size) {
     // Coalesce controller state the reader has not collected yet; replies always keep their place.
     const bool is_state = data[0] == report_full || data[0] == report_simple;
     if (is_state && !queue_.empty() && queue_.back().front() == data[0]) {
@@ -757,12 +632,12 @@ namespace gamelink::pad {
     queue_.emplace_back(data, data + size);
   }
 
-  void device_t::queue_full_report() {
+  void switch_pro_t::queue_full_report() {
     const auto report = full_report();
     queue(report.data(), report.size());
   }
 
-  void device_t::handle_subcommand(const std::uint8_t *data, std::size_t size) {
+  void switch_pro_t::handle_subcommand(const std::uint8_t *data, std::size_t size) {
     const std::uint8_t subcommand = data[10];
     const std::uint8_t *args = data + 11;
     const std::size_t args_size = size - 11;
@@ -844,7 +719,7 @@ namespace gamelink::pad {
     }
   }
 
-  void device_t::decode_rumble(const std::uint8_t *data) {
+  void switch_pro_t::decode_rumble(const std::uint8_t *data) {
     // Four bytes per side after the packet counter: a high band (bytes 0-1) and a low band (bytes
     // 2-3). The index is a row of SDL and Steam's amplitude table, not a linear scale.
     const auto scale = [](std::int32_t index) -> std::uint16_t {

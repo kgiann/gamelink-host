@@ -1,9 +1,11 @@
 /**
  * @file src/platform/windows/gamelink_pad.h
- * @brief GameLink pad gamepad backend: Switch Pro Controllers that Steam sees as Bluetooth pads.
+ * @brief GameLink pad gamepad backend: controllers that Steam sees as Bluetooth pads.
  *
- * @details Selected with `gamepad_driver = gamelink`. Each client controller takes one of four pad
- * slots driven by the GameLink pad driver (see `gamelink/driver`). Allocation never blocks the
+ * @details Selected with `gamepad_driver = gamelink`. Each client controller takes one of the pad
+ * device nodes driven by the GameLink pad driver (see `gamelink/driver`): a Switch Pro, DualSense or
+ * Xbox node, picked from the `gamepad` setting and the controller type the client reports (see
+ * `kind_for`). Allocation never blocks the
  * input thread: a worker enables the slot's device node, opens its HID collection and from then on
  * polls rumble. Input, motion and battery go to the driver straight away once the pad is open, and
  * the latest state is sent as soon as it opens.
@@ -18,10 +20,12 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <thread>
 
 // local includes
-#include "src/gamelink/pad/switch_pro.h"
+#include "src/gamelink/pad/pad.h"
 #include "src/platform/common.h"
 
 namespace gamelink::pad {
@@ -98,11 +102,25 @@ namespace gamelink::pad {
   std::unique_ptr<slot_ops_t> make_device_slot_ops();
 
   /**
+   * @brief The pad kind a client controller should get.
+   *
+   * @details `switch` forces Switch Pro pads, `ds4`/`ds5` DualSense, `x360`/`xone`/`xseries` Xbox.
+   * `auto` follows the type the client reports: Nintendo -> Switch Pro, PlayStation -> DualSense,
+   * Xbox -> Xbox. A controller the client could not identify gets a DualSense, which carries gyro,
+   * touchpad and battery.
+   *
+   * @param gamepad The `gamepad` setting.
+   * @param metadata The client's arrival metadata.
+   * @return The kind.
+   */
+  kind_e kind_for(std::string_view gamepad, const platf::gamepad_arrival_t &metadata);
+
+  /**
    * @brief The GameLink pad backend.
    */
   class backend_t {
   public:
-    static constexpr unsigned slot_count = 4;  ///< Pad slots.
+    static constexpr unsigned slot_count = node_count;  ///< Pad slots, one per device node; `kind_of_node` gives each slot's kind.
     static constexpr std::chrono::milliseconds poll_interval {4};  ///< Worker cadence: opening pads and polling rumble.
     static constexpr std::chrono::seconds open_timeout {5};  ///< How long a pad may take to appear after enabling.
     static constexpr std::chrono::seconds disable_retry_interval {30};  ///< Wait before retrying a pad that could not be turned off.
@@ -148,6 +166,12 @@ namespace gamelink::pad {
      * @param enabled `true` to swap.
      */
     void set_swap_face_buttons(bool enabled);
+
+    /**
+     * @brief Set the `gamepad` setting that picks each new controller's pad kind (see `kind_for`).
+     * @param gamepad The setting; `auto` by default.
+     */
+    void set_gamepad_profile(std::string gamepad);
 
     /**
      * @brief Whether a global gamepad index belongs to this backend.
@@ -232,7 +256,8 @@ namespace gamelink::pad {
 
     std::unique_ptr<slot_ops_t> ops_;
     bool available_ = false;
-    std::atomic<bool> swap_face_buttons_ {false};  ///< Swap A/B and X/Y before sending state.
+    std::atomic<bool> swap_face_buttons_ {false};  ///< Swap A/B and X/Y on Switch Pro pads before sending state.
+    std::string gamepad_profile_ {"auto"};  ///< The `gamepad` setting; guarded by `mutex_`.
     mutable std::mutex mutex_;
     std::array<slot_t, slot_count> slots_ {};
     std::atomic<bool> stop_ {false};

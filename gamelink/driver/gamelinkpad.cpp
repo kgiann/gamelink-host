@@ -1,13 +1,14 @@
 /**
  * @file gamelink/driver/gamelinkpad.cpp
- * @brief GameLink pad driver: a UMDF 2 HID minidriver that presents one Switch Pro Controller.
+ * @brief GameLink pad driver: a UMDF 2 HID minidriver that presents one Bluetooth controller.
  *
- * @details Each pad is a root-enumerated device node (`ROOT\GAMELINKPAD\000N`) that the GameLink
+ * @details Each pad is a root-enumerated device node (`ROOT\GAMELINKPAD\00NN`) that the GameLink
  * host creates with a Bluetooth compatible ID. HIDClass puts the pad's HID collection directly
- * under that node, so SDL and Steam classify the pad as a Bluetooth Switch Pro Controller, which is
- * what makes Steam show its battery level. The host sends the pad's state with feature report 0xA0
- * and reads rumble back with feature report 0xA1; feature report 0xA2 unplugs the pad. Everything else
- * is the console protocol, handled by `gamelink::pad::device_t`.
+ * under that node, so SDL and Steam classify the pad as a Bluetooth controller, which is what makes
+ * Steam show its battery level. The node number picks the controller: 0-3 Switch Pro, 4-7
+ * DualSense, 8-11 Xbox (`gamelink::pad::kind_of_node`). The host sends the pad's state with feature
+ * report 0xA0 and reads rumble back with feature report 0xA1; feature report 0xA2 unplugs the pad.
+ * Everything else is the console protocol, handled by the kind's `gamelink::pad::device_t`.
  */
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -34,11 +35,9 @@
 #include <vector>
 
 // local includes
-#include "src/gamelink/pad/switch_pro.h"
+#include "src/gamelink/pad/pad.h"
 
 namespace {
-  constexpr ULONG report_period_ms = 15;  ///< Full-mode report cadence of a Bluetooth Pro Controller.
-
   /**
    * @brief Per-pad state, stored in the WDF device context.
    */
@@ -48,7 +47,8 @@ namespace {
     WDFTIMER timer;  ///< Periodic report timer.
     SRWLOCK lock;  ///< Guards `pad`.
     gamelink::pad::device_t *pad;  ///< Protocol state; owned, freed in the cleanup callback.
-    unsigned slot;  ///< Pad slot parsed from the instance ID.
+    unsigned slot;  ///< Node number parsed from the instance ID.
+    ULONG period_ms;  ///< Report timer period the pad's kind wants.
     HID_DEVICE_ATTRIBUTES attributes;  ///< VID, PID and version reported to HIDClass.
     HID_DESCRIPTOR hid_descriptor;  ///< HID descriptor reported to HIDClass.
   };
@@ -198,13 +198,13 @@ namespace {
     std::wstring text;
     switch (id) {
       case HID_STRING_ID_IMANUFACTURER:
-        text = L"Nintendo";
+        text = context->pad->manufacturer();
         break;
       case HID_STRING_ID_IPRODUCT:
-        text = L"Wireless Gamepad";
+        text = context->pad->product();
         break;
       case HID_STRING_ID_ISERIALNUMBER:
-        text = gamelink::pad::serial_number(context->slot);
+        text = context->pad->serial();
         break;
       default:
         return STATUS_INVALID_PARAMETER;
@@ -276,7 +276,7 @@ namespace {
         break;
       case IOCTL_HID_GET_REPORT_DESCRIPTOR:
         {
-          const auto &descriptor = gamelink::pad::report_descriptor();
+          const auto &descriptor = context->pad->report_descriptor();
           status = copy_to_request(request, descriptor.data(), descriptor.size());
           break;
         }
@@ -336,8 +336,20 @@ namespace {
       case IOCTL_UMDF_HID_GET_FEATURE:
         {
           const auto id = requested_report_id(request);
-          if (!id || *id != gamelink::pad::feature_feedback) {
+          if (!id) {
             status = STATUS_INVALID_PARAMETER;
+            break;
+          }
+          if (*id != gamelink::pad::feature_feedback) {
+            // The console's own feature reports, such as the DualSense's calibration and pairing info.
+            std::optional<std::vector<std::uint8_t>> report;
+            {
+              lock_guard_t guard {context->lock};
+              if (context->pad != nullptr) {
+                report = context->pad->get_feature(*id);
+              }
+            }
+            status = report ? copy_to_request(request, report->data(), report->size()) : STATUS_INVALID_PARAMETER;
             break;
           }
           gamelink::pad::feedback_t feedback;
@@ -371,7 +383,7 @@ namespace {
    */
   NTSTATUS evt_d0_entry(WDFDEVICE device, WDF_POWER_DEVICE_STATE previous_state) {
     UNREFERENCED_PARAMETER(previous_state);
-    WdfTimerStart(get_context(device)->timer, WDF_REL_TIMEOUT_IN_MS(report_period_ms));
+    WdfTimerStart(get_context(device)->timer, WDF_REL_TIMEOUT_IN_MS(get_context(device)->period_ms));
     return STATUS_SUCCESS;
   }
 
@@ -399,7 +411,7 @@ namespace {
       pad = context->pad;
       context->pad = nullptr;
     }
-    delete pad;
+    delete pad;  // Virtual destructor: frees the kind's own state.
   }
 
   /**
@@ -434,15 +446,16 @@ namespace {
     context->device = device;
     InitializeSRWLock(&context->lock);
     context->slot = query_slot(device);
-    context->pad = new (std::nothrow) gamelink::pad::device_t {context->slot};
+    context->pad = gamelink::pad::make_device(context->slot).release();
     if (context->pad == nullptr) {
       return STATUS_INSUFFICIENT_RESOURCES;
     }
+    context->period_ms = context->pad->tick_period_ms();
 
     context->attributes.Size = sizeof(HID_DEVICE_ATTRIBUTES);
-    context->attributes.VendorID = gamelink::pad::vendor_id;
-    context->attributes.ProductID = gamelink::pad::product_id;
-    context->attributes.VersionNumber = gamelink::pad::version_number;
+    context->attributes.VendorID = context->pad->vendor_id();
+    context->attributes.ProductID = context->pad->product_id();
+    context->attributes.VersionNumber = context->pad->version_number();
 
     context->hid_descriptor.bLength = sizeof(HID_DESCRIPTOR);
     context->hid_descriptor.bDescriptorType = HID_HID_DESCRIPTOR_TYPE;
@@ -450,7 +463,7 @@ namespace {
     context->hid_descriptor.bCountry = 0;
     context->hid_descriptor.bNumDescriptors = 1;
     context->hid_descriptor.DescriptorList[0].bReportType = HID_REPORT_DESCRIPTOR_TYPE;
-    context->hid_descriptor.DescriptorList[0].wReportLength = static_cast<USHORT>(gamelink::pad::report_descriptor().size());
+    context->hid_descriptor.DescriptorList[0].wReportLength = static_cast<USHORT>(context->pad->report_descriptor().size());
 
     WDF_IO_QUEUE_CONFIG queue_config;
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&queue_config, WdfIoQueueDispatchParallel);
@@ -467,7 +480,7 @@ namespace {
     }
 
     WDF_TIMER_CONFIG timer_config;
-    WDF_TIMER_CONFIG_INIT_PERIODIC(&timer_config, evt_timer, report_period_ms);
+    WDF_TIMER_CONFIG_INIT_PERIODIC(&timer_config, evt_timer, context->period_ms);
     timer_config.AutomaticSerialization = FALSE;
     WDF_OBJECT_ATTRIBUTES timer_attributes;
     WDF_OBJECT_ATTRIBUTES_INIT(&timer_attributes);

@@ -30,19 +30,19 @@ namespace {
    * @brief What the fake slot operations saw and how they behave.
    */
   struct fake_world_t {
-    std::array<bool, 4> exists {true, true, true, true};  ///< Node exists per slot.
-    std::array<bool, 4> enabled {};  ///< Node enabled per slot.
-    std::array<bool, 4> open {};  ///< HID handle open per slot.
-    std::array<int, 4> open_attempts_before_success {};  ///< Opens that fail before one succeeds.
-    std::array<int, 4> enable_calls {};  ///< set_enabled(true) calls.
-    std::array<int, 4> disable_calls {};  ///< set_enabled(false) calls.
-    std::array<int, 4> close_calls {};  ///< close() calls.
-    std::array<int, 4> unplug_calls {};  ///< unplug() calls.
-    std::array<bool, 4> unplugged {};  ///< Pad unplugged (node failed) per slot.
-    std::array<bool, 4> veto_disable {};  ///< Make set_enabled(false) fail, as when an application vetoes it.
+    std::array<bool, pad::node_count> exists {true, true, true, true};  ///< Node exists per slot; by default only the Switch Pro nodes.
+    std::array<bool, pad::node_count> enabled {};  ///< Node enabled per slot.
+    std::array<bool, pad::node_count> open {};  ///< HID handle open per slot.
+    std::array<int, pad::node_count> open_attempts_before_success {};  ///< Opens that fail before one succeeds.
+    std::array<int, pad::node_count> enable_calls {};  ///< set_enabled(true) calls.
+    std::array<int, pad::node_count> disable_calls {};  ///< set_enabled(false) calls.
+    std::array<int, pad::node_count> close_calls {};  ///< close() calls.
+    std::array<int, pad::node_count> unplug_calls {};  ///< unplug() calls.
+    std::array<bool, pad::node_count> unplugged {};  ///< Pad unplugged (node failed) per slot.
+    std::array<bool, pad::node_count> veto_disable {};  ///< Make set_enabled(false) fail, as when an application vetoes it.
     bool unplug_works = true;  ///< Whether the driver takes unplug requests.
-    std::array<std::vector<pad::host_state_t>, 4> sent;  ///< States sent per slot.
-    std::array<std::optional<pad::feedback_t>, 4> feedback;  ///< Feedback returned per slot.
+    std::array<std::vector<pad::host_state_t>, pad::node_count> sent;  ///< States sent per slot.
+    std::array<std::optional<pad::feedback_t>, pad::node_count> feedback;  ///< Feedback returned per slot.
     bool fail_send = false;  ///< Make send_state fail.
     std::atomic<int> sends {0};  ///< Successful send_state calls, readable from other threads.
     std::function<void(unsigned)> on_open;  ///< Called inside open(), without the backend lock held.
@@ -153,6 +153,23 @@ namespace {
     }
 
     /**
+     * @brief Allocate a gamepad the client reports as a given type.
+     * @param global Global index.
+     * @param type `LI_CTYPE_*`.
+     * @return The backend's result.
+     */
+    int alloc_type(int global, std::uint8_t type) {
+      return backend->alloc({global, 0}, {type, 0, 0}, queue);
+    }
+
+    /**
+     * @brief Give every pad kind its nodes, as a current driver install does.
+     */
+    void all_kinds() {
+      world->exists.fill(true);
+    }
+
+    /**
      * @brief Pop every queued feedback message.
      * @return The messages.
      */
@@ -179,7 +196,9 @@ TEST(GameLinkPad, DeviceNames) {
   EXPECT_EQ(value[3], L'\0');
   EXPECT_EQ(pad::win::slot_from_instance_id(L"ROOT\\GAMELINKPAD\\0003"), 3u);
   EXPECT_EQ(pad::win::slot_from_instance_id(L"root\\gamelinkpad\\0001"), 1u);
-  EXPECT_FALSE(pad::win::slot_from_instance_id(L"ROOT\\GAMELINKPAD\\0004"));
+  EXPECT_EQ(pad::win::slot_from_instance_id(L"ROOT\\GAMELINKPAD\\0011"), 11u);
+  EXPECT_EQ(pad::win::instance_id(11), L"ROOT\\GAMELINKPAD\\0011");
+  EXPECT_FALSE(pad::win::slot_from_instance_id(L"ROOT\\GAMELINKPAD\\0012"));
   EXPECT_FALSE(pad::win::slot_from_instance_id(L"ROOT\\GAMELINKPAD\\00A1"));
   EXPECT_FALSE(pad::win::slot_from_instance_id(L"ROOT\\GAMELINKPAD\\001"));
   EXPECT_FALSE(pad::win::slot_from_instance_id(L"ROOT\\LIBVIRTUALHID\\0000"));
@@ -594,6 +613,102 @@ TEST(GameLinkPad, WorkerOpensPads) {
   }
   f.backend.reset();
   EXPECT_FALSE(f.world->enabled[0]);
+}
+
+/**
+ * @brief The `gamepad` setting forces a kind; `auto` follows the client's controller type.
+ */
+TEST(GameLinkPad, KindFor) {
+  const platf::gamepad_arrival_t nintendo {LI_CTYPE_NINTENDO, 0, 0};
+  const platf::gamepad_arrival_t playstation {LI_CTYPE_PS, 0, 0};
+  const platf::gamepad_arrival_t xbox {LI_CTYPE_XBOX, 0, 0};
+  const platf::gamepad_arrival_t unknown {LI_CTYPE_UNKNOWN, 0, 0};
+  EXPECT_EQ(pad::kind_for("auto", nintendo), pad::kind_e::switch_pro);
+  EXPECT_EQ(pad::kind_for("auto", playstation), pad::kind_e::dualsense);
+  EXPECT_EQ(pad::kind_for("auto", xbox), pad::kind_e::xbox);
+  EXPECT_EQ(pad::kind_for("auto", unknown), pad::kind_e::dualsense);
+  EXPECT_EQ(pad::kind_for("switch", xbox), pad::kind_e::switch_pro);
+  EXPECT_EQ(pad::kind_for("ds5", nintendo), pad::kind_e::dualsense);
+  EXPECT_EQ(pad::kind_for("ds4", nintendo), pad::kind_e::dualsense);
+  EXPECT_EQ(pad::kind_for("xseries", playstation), pad::kind_e::xbox);
+  EXPECT_EQ(pad::kind_for("x360", playstation), pad::kind_e::xbox);
+}
+
+/**
+ * @brief With every kind installed, each controller gets a node of its own kind.
+ */
+TEST(GameLinkPad, AutoPicksNodeByClientType) {
+  fixture_t f;
+  f.all_kinds();
+  f.start();
+  ASSERT_EQ(f.alloc_type(0, LI_CTYPE_PS), 0);
+  ASSERT_EQ(f.alloc_type(1, LI_CTYPE_XBOX), 0);
+  ASSERT_EQ(f.alloc_type(2, LI_CTYPE_NINTENDO), 0);
+  ASSERT_EQ(f.alloc_type(3, LI_CTYPE_PS), 0);
+  EXPECT_EQ(f.backend->slot_of(0), pad::first_node(pad::kind_e::dualsense));
+  EXPECT_EQ(f.backend->slot_of(1), pad::first_node(pad::kind_e::xbox));
+  EXPECT_EQ(f.backend->slot_of(2), pad::first_node(pad::kind_e::switch_pro));
+  EXPECT_EQ(f.backend->slot_of(3), pad::first_node(pad::kind_e::dualsense) + 1);
+  // A DualSense starts from its own rest pose: one g on Y.
+  EXPECT_EQ(f.backend->state_of(0)->accel[1], 8192);
+}
+
+/**
+ * @brief A fixed `gamepad` setting puts every controller on that kind.
+ */
+TEST(GameLinkPad, FixedProfileOverridesClientType) {
+  fixture_t f;
+  f.all_kinds();
+  f.start();
+  f.backend->set_gamepad_profile("ds5");
+  ASSERT_EQ(f.alloc_type(0, LI_CTYPE_NINTENDO), 0);
+  EXPECT_EQ(f.backend->slot_of(0), pad::first_node(pad::kind_e::dualsense));
+}
+
+/**
+ * @brief Without nodes of the wanted kind (an older driver), the controller still gets a GameLink pad.
+ */
+TEST(GameLinkPad, FallsBackToAnotherKind) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc_type(0, LI_CTYPE_PS), 0);
+  EXPECT_EQ(f.backend->slot_of(0), pad::first_node(pad::kind_e::switch_pro));
+}
+
+/**
+ * @brief The face button swap applies to Switch Pro pads only; a DualSense keeps positions.
+ */
+TEST(GameLinkPad, SwapOnlyOnSwitchPro) {
+  fixture_t f;
+  f.all_kinds();
+  f.start();
+  f.backend->set_swap_face_buttons(true);
+  ASSERT_EQ(f.alloc_type(0, LI_CTYPE_PS), 0);
+  ASSERT_EQ(f.alloc_type(1, LI_CTYPE_NINTENDO), 0);
+  platf::gamepad_state_t state {};
+  state.buttonFlags = pad::button_a;
+  f.backend->update(0, state);
+  f.backend->update(1, state);
+  EXPECT_EQ(f.backend->state_of(0)->buttons, pad::button_a);
+  EXPECT_EQ(f.backend->state_of(1)->buttons, pad::button_b);
+}
+
+/**
+ * @brief Motion is converted for each pad's own kind; an Xbox pad has no motion sensors.
+ */
+TEST(GameLinkPad, MotionPerKind) {
+  fixture_t f;
+  f.all_kinds();
+  f.start();
+  ASSERT_EQ(f.alloc_type(0, LI_CTYPE_PS), 0);
+  ASSERT_EQ(f.alloc_type(1, LI_CTYPE_XBOX), 0);
+  f.messages();
+  f.backend->motion({{0, 0}, LI_MOTION_TYPE_GYRO, 10.0f, -20.0f, 30.0f});
+  f.backend->motion({{1, 0}, LI_MOTION_TYPE_GYRO, 10.0f, -20.0f, 30.0f});
+  const std::array<std::int16_t, 3> dualsense_gyro {160, -320, 480};
+  EXPECT_EQ(f.backend->state_of(0)->gyro, dualsense_gyro);
+  const std::array<std::int16_t, 3> still {0, 0, 0};
+  EXPECT_EQ(f.backend->state_of(1)->gyro, still);
 }
 
 /**

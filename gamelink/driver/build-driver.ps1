@@ -42,7 +42,10 @@ $includes = @(
 
 $sources = @(
   (Join-Path $repo 'gamelink\driver\gamelinkpad.cpp'),
-  (Join-Path $repo 'src\gamelink\pad\switch_pro.cpp')
+  (Join-Path $repo 'src\gamelink\pad\pad.cpp'),
+  (Join-Path $repo 'src\gamelink\pad\switch_pro.cpp'),
+  (Join-Path $repo 'src\gamelink\pad\dualsense.cpp'),
+  (Join-Path $repo 'src\gamelink\pad\xbox.cpp')
 ) | ForEach-Object { "`"$_`"" }
 
 $umdfMinor = $umdf.Split('.')[1]
@@ -55,7 +58,10 @@ New-Item -ItemType Directory -Force -Path $ctlObj | Out-Null
 $ctlSources = @(
   (Join-Path $repo 'gamelink\driver\gamelinkpadctl.cpp'),
   (Join-Path $repo 'src\platform\windows\gamelink_pad_device.cpp'),
-  (Join-Path $repo 'src\gamelink\pad\switch_pro.cpp')
+  (Join-Path $repo 'src\gamelink\pad\pad.cpp'),
+  (Join-Path $repo 'src\gamelink\pad\switch_pro.cpp'),
+  (Join-Path $repo 'src\gamelink\pad\dualsense.cpp'),
+  (Join-Path $repo 'src\gamelink\pad\xbox.cpp')
 ) | ForEach-Object { "`"$_`"" }
 $ctlCl = "cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /I`"$repo`" /Fo`"$ctlObj\\`" /Fe`"$OutDir\..\gamelinkpadctl.exe`" $($ctlSources -join ' ') setupapi.lib cfgmgr32.lib hid.lib"
 

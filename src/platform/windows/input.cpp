@@ -565,6 +565,7 @@ namespace platf {
     if (config::input.controller && config::input.gamepad_driver == config::GAMEPAD_DRIVER_GAMELINK) {
       result->gamelink_pad = std::make_unique<gamelink::pad::backend_t>(gamelink::pad::make_device_slot_ops());
       result->gamelink_pad->set_swap_face_buttons(config::input.gamelink_pad_swap_face_buttons);
+      result->gamelink_pad->set_gamepad_profile(config::input.gamepad);
     }
 
     if (auto &raw = *result; config::input.controller && !should_use_virtualhid_gamepads(raw) && virtualhid::should_try_vigembus_fallback(config::input.gamepad, false, config::input.gamepad_driver)) {
