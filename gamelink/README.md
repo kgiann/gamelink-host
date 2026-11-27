@@ -13,12 +13,12 @@ One-time setup on g1:
 3. Clone into `C:\Users\kgiann\code\gamelink-host` with `--recurse-submodules`, then in that clone:
    `git config receive.denyCurrentBranch updateInstead`
 
-On the Mac, add g1 as a git remote (the pack paths are needed because g1's SSH shell is cmd):
+On the Mac, add g1 as a git remote (g1's SSH shell is cmd, so the pack helpers need MSYS2's PATH to find `git`):
 
 ```bash
 git remote add g1 ssh://g1/c/Users/kgiann/code/gamelink-host
-git config remote.g1.uploadpack C:/msys64/usr/bin/git-upload-pack.exe
-git config remote.g1.receivepack C:/msys64/usr/bin/git-receive-pack.exe
+git config remote.g1.uploadpack "C:/msys64/usr/bin/env.exe PATH=/usr/bin git-upload-pack"
+git config remote.g1.receivepack "C:/msys64/usr/bin/env.exe PATH=/usr/bin git-receive-pack"
 ```
 
 Then, from any branch:

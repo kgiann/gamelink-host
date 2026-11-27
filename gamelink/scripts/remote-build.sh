@@ -2,8 +2,8 @@
 # From the Mac: push the current commit straight to g1 (no GitHub), wake it if needed, and build it there.
 # Usage: gamelink/scripts/remote-build.sh [--reconfigure]
 # One-time: git remote add g1 ssh://g1/c/Users/kgiann/code/gamelink-host
-#           git config remote.g1.uploadpack C:/msys64/usr/bin/git-upload-pack.exe
-#           git config remote.g1.receivepack C:/msys64/usr/bin/git-receive-pack.exe
+#           git config remote.g1.uploadpack "C:/msys64/usr/bin/env.exe PATH=/usr/bin git-upload-pack"
+#           git config remote.g1.receivepack "C:/msys64/usr/bin/env.exe PATH=/usr/bin git-receive-pack"
 set -euo pipefail
 HOST="${GAMELINK_HOST:-g1}"
 REMOTE_REPO='C:\Users\kgiann\code\gamelink-host'
