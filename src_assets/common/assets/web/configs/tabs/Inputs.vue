@@ -73,9 +73,19 @@ const config = ref(props.config)
 const keybindingPairs = ref(parseKeybindings(config.value.keybindings))
 
 const vigembusGamepads = new Set(['auto', 'x360', 'ds4'])
+
+/**
+ * @brief Gamepad backend the host uses when the config has no `gamepad_driver`.
+ *
+ * @param {string} platform Host platform.
+ * @returns {string} GameLink pads on Windows, Virtual HID Broker on macOS, none elsewhere.
+ */
+function defaultGamepadDriver(platform) {
+  return { windows: 'gamelink', macos: 'virtualhid' }[platform] || ''
+}
 const vigembusOnly = computed(() => props.platform === 'windows' && config.value.gamepad_driver === 'vigembus')
 const gamepadDriverSelection = computed({
-  get: () => props.platform === 'macos' && !config.value.gamepad_driver ? 'virtualhid' : config.value.gamepad_driver,
+  get: () => config.value.gamepad_driver || defaultGamepadDriver(props.platform),
   set: value => { config.value.gamepad_driver = value },
 })
 
@@ -128,6 +138,7 @@ watch(
       <label for="gamepad_driver" class="form-label">{{ $t('config.gamepad_driver') }}</label>
       <select id="gamepad_driver" class="form-select" v-model="gamepadDriverSelection" required>
         <option v-if="platform === 'windows'" value="" disabled>{{ $t('config.gamepad_driver_select') }}</option>
+        <option v-if="platform === 'windows'" value="gamelink">{{ $t('config.gamepad_driver_gamelink') }}</option>
         <option v-if="platform === 'windows'" value="all">{{ $t('config.gamepad_driver_all') }}</option>
         <option value="virtualhid">{{ $t('config.gamepad_driver_virtualhid') }}</option>
         <option v-if="platform === 'windows'" value="vigembus">{{ $t('config.gamepad_driver_vigembus') }}</option>

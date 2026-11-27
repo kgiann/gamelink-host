@@ -331,18 +331,17 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     <tr>
         <td>Description</td>
         <td colspan="2">
-            Controls which virtual gamepad backend Sunshine may use on Windows and macOS. On Windows, the Web UI and
-            startup notification request a choice while this option is not set. If Sunshine detects an active Virtual
-            HID Broker license on Windows, it automatically sets this option to `all` when it is missing.
+            Controls which virtual gamepad backend GameLink may use on Windows and macOS. On Windows, GameLink uses
+            GameLink pads while this option is not set.
             @warning{ViGEmBus has limited gamepad features, supports only Xbox 360 and DualShock 4 emulation, and has
             reached end of life. Selecting `vigembus` also suppresses Virtual HID Broker startup notifications.}
-            @note{`all` and `vigembus` apply only to Windows. On macOS, an unset value uses Virtual HID Broker.}
+            @note{`gamelink`, `all` and `vigembus` apply only to Windows. On macOS, an unset value uses Virtual HID Broker.}
         </td>
     </tr>
     <tr>
         <td>Default</td>
         <td colspan="2">@code{}
-            not set
+            gamelink (Windows), virtualhid (macOS)
             @endcode</td>
     </tr>
     <tr>
@@ -352,7 +351,11 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             @endcode</td>
     </tr>
     <tr>
-        <td rowspan="4">Choices</td>
+        <td rowspan="5">Choices</td>
+        <td>gamelink</td>
+        <td>Windows only: make each controller a Bluetooth Switch Pro, DualSense or Xbox controller from the GameLink pad driver (kind from `gamepad`), falling back as with `all` when the driver is missing or its pads are taken.</td>
+    </tr>
+    <tr>
         <td>all</td>
         <td>Windows only: prefer Virtual HID Broker when it is available and licensed, with ViGEmBus as a limited fallback.</td>
     </tr>
@@ -1157,13 +1160,13 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     <tr>
         <td>Default</td>
         <td colspan="2">@code{}
-            disabled
+            ensure_only_display
             @endcode</td>
     </tr>
     <tr>
         <td>Example</td>
         <td colspan="2">@code{}
-            dd_configuration_option = ensure_only_display
+            dd_configuration_option = disabled
             @endcode</td>
     </tr>
     <tr>
@@ -1403,12 +1406,12 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     </tr>
     <tr>
         <td>Default</td>
-        <td colspan="2">@code{}disabled@endcode</td>
+        <td colspan="2">@code{}enabled@endcode</td>
     </tr>
     <tr>
         <td>Example</td>
         <td colspan="2">@code{}
-            dd_config_revert_on_disconnect = enabled
+            dd_config_revert_on_disconnect = disabled
             @endcode</td>
     </tr>
 </table>

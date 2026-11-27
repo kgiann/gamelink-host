@@ -248,6 +248,15 @@ describe('gamepad input configuration', () => {
     expect(wrapper.find('#mouse').exists()).toBe(true)
   })
 
+  it('shows GameLink pads as the Windows backend when the config names none', async () => {
+    const wrapper = mountInputs('windows')
+
+    const backend = wrapper.get('#gamepad_driver')
+    expect(backend.findAll('option').map(option => option.attributes('value'))).toContain('gamelink')
+    expect(backend.element.value).toBe('gamelink')
+    expect(wrapper.find('#gamepad').exists()).toBe(true)
+  })
+
   it('limits Windows ViGEmBus to Xbox 360 and DualShock 4', async () => {
     const wrapper = mountInputs('windows', 'virtualhid', 'xone')
 

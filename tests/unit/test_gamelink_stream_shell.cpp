@@ -20,6 +20,7 @@
 #include <src/config.h>
 #include <src/gamelink/actions.h>
 #include <src/gamelink/stream_shell.h>
+#include <src/gamelink/virtual_display.h>
 #include <src/globals.h>
 
 using namespace std::literals;
@@ -165,7 +166,7 @@ namespace {
   };
 }  // namespace
 
-TEST(GameLinkShellConfigTest, DefaultsKeepUpstreamBehaviour) {
+TEST(GameLinkShellConfigTest, ValueInitialisedOptionsTurnEveryFeatureOff) {
   const gamelink::shell::config_t options;
   EXPECT_FALSE(options.hide_cursor);
   EXPECT_FALSE(options.hide_taskbar);
@@ -173,6 +174,42 @@ TEST(GameLinkShellConfigTest, DefaultsKeepUpstreamBehaviour) {
   EXPECT_FALSE(options.sleep_on_disconnect);
   EXPECT_EQ(options.sleep_delay, 30s);
   EXPECT_FALSE(options.keep_focus);
+}
+
+TEST(GameLinkShellConfigTest, HostDefaultsTurnEveryFeatureOn) {
+  constexpr auto &options = gamelink::shell::defaults;
+  EXPECT_TRUE(options.hide_cursor);
+  EXPECT_TRUE(options.hide_taskbar);
+  EXPECT_TRUE(options.focus_steam);
+  EXPECT_TRUE(options.sleep_on_disconnect);
+  EXPECT_EQ(options.sleep_delay, 30s);
+  EXPECT_TRUE(options.keep_focus);
+}
+
+TEST(GameLinkShellConfigTest, MissingOptionsKeepTheDefaultsAndDisabledOnesTurnThemOff) {
+  auto missing = config::parse_config("encoder = nvenc\n");
+  auto options = gamelink::shell::defaults;
+  gamelink::shell::apply_config(missing, options);
+  EXPECT_TRUE(options.hide_cursor);
+  EXPECT_TRUE(options.hide_taskbar);
+  EXPECT_TRUE(options.focus_steam);
+  EXPECT_TRUE(options.sleep_on_disconnect);
+  EXPECT_TRUE(options.keep_focus);
+
+  auto disabled = config::parse_config(
+    "gamelink_hide_cursor = disabled\n"
+    "gamelink_hide_taskbar = disabled\n"
+    "gamelink_focus_steam = disabled\n"
+    "gamelink_sleep_on_disconnect = disabled\n"
+    "gamelink_keep_focus = disabled\n"
+  );
+  gamelink::shell::apply_config(disabled, options);
+  EXPECT_FALSE(options.hide_cursor);
+  EXPECT_FALSE(options.hide_taskbar);
+  EXPECT_FALSE(options.focus_steam);
+  EXPECT_FALSE(options.sleep_on_disconnect);
+  EXPECT_FALSE(options.keep_focus);
+  EXPECT_TRUE(disabled.empty());
 }
 
 TEST(GameLinkShellConfigTest, ParsesAndConsumesEveryOption) {
@@ -267,16 +304,21 @@ TEST(GameLinkShellFeaturesTest, ListsEnabledFeaturesSupportedByThePlatform) {
 
 TEST(GameLinkShellFeaturesTest, GlobalFeaturesFollowTheActiveConfig) {
   const auto original_options = gamelink::shell::config;
+  const auto original_vdisplay = gamelink::vdisplay::config;
   gamelink::shell::config = {true, false, false, false, 30s};
+  gamelink::vdisplay::config = {};
   EXPECT_EQ(gamelink::shell::features(), "cursor");
   gamelink::shell::config = original_options;
+  gamelink::vdisplay::config = original_vdisplay;
 }
 
 TEST(GameLinkShellFeaturesTest, GlobalFeaturesListTheActionsApiWhenEnabled) {
   const auto original_options = gamelink::shell::config;
   const auto original_actions = gamelink::actions::config;
+  const auto original_vdisplay = gamelink::vdisplay::config;
   gamelink::shell::config = {true, false, false, false, 30s};
   gamelink::actions::config.enabled = true;
+  gamelink::vdisplay::config = {};
 #ifdef _WIN32
   EXPECT_EQ(gamelink::shell::features(), "cursor,actions");
   gamelink::shell::config = {};
@@ -285,6 +327,7 @@ TEST(GameLinkShellFeaturesTest, GlobalFeaturesListTheActionsApiWhenEnabled) {
   EXPECT_EQ(gamelink::shell::features(), "cursor");
 #endif
   gamelink::actions::config = original_actions;
+  gamelink::vdisplay::config = original_vdisplay;
   gamelink::shell::config = original_options;
 }
 

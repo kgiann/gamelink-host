@@ -28,14 +28,30 @@ namespace rtsp_stream {
  */
 namespace gamelink::vdisplay {
   /**
-   * @brief Virtual display options read from `gamelink.conf`. Off by default.
+   * @brief Virtual display options read from `gamelink.conf`.
+   *
+   * A value-initialised `config_t` turns the virtual display off; the host starts from `defaults`.
    */
   struct config_t {
     bool enabled = false;  ///< Create a virtual display at the client's mode and stream it.
   };
 
   /**
-   * @brief Active virtual display options.
+   * @brief The host's defaults for a config without virtual display options.
+   *
+   * On Windows the virtual display is on; without the driver the host streams the configured or primary display.
+   * Other platforms have no virtual display backend, so it is off there.
+   */
+  inline constexpr config_t defaults {
+#ifdef _WIN32
+    .enabled = true,
+#else
+    .enabled = false,
+#endif
+  };
+
+  /**
+   * @brief Active virtual display options, starting from `defaults`.
    */
   extern config_t config;
 

@@ -182,6 +182,39 @@ TEST_F(ConfigPersistenceTest, DoesNotReplaceAnExistingOption) {
   EXPECT_EQ(file_handler::read_file(config_file().string().c_str()), "gamepad_driver = vigembus\n");
 }
 
+/**
+ * @brief Verify GameLink's default gamepad driver and that it is not replaced by the automatic "all" choice.
+ */
+TEST_F(ConfigPersistenceTest, DefaultGamepadDriverIsGameLinkOnWindows) {
+#ifdef _WIN32
+  EXPECT_EQ(config::GAMEPAD_DRIVER_DEFAULT, config::GAMEPAD_DRIVER_GAMELINK);
+#else
+  EXPECT_TRUE(config::GAMEPAD_DRIVER_DEFAULT.empty());
+#endif
+
+  config::input.gamepad_driver = config::GAMEPAD_DRIVER_GAMELINK;
+  EXPECT_FALSE(config::select_all_gamepad_drivers_if_licensed(true));
+  EXPECT_EQ(config::input.gamepad_driver, config::GAMEPAD_DRIVER_GAMELINK);
+  EXPECT_TRUE(file_handler::read_file(config_file().string().c_str()).empty());
+}
+
+/**
+ * @brief Verify GameLink's display policy defaults can still be set back to upstream's values.
+ */
+TEST_F(ConfigPersistenceTest, DisplayPolicyCanBeSetBackToUpstreamValues) {
+  const auto apps_file = config_file().parent_path() / "sunshine_test_config_apps.json";
+  ASSERT_EQ(file_handler::write_file(apps_file.string().c_str(), "{}"), 0);
+  config::stream.file_apps = apps_file.string();
+  const auto original_dd = config::video.dd;
+
+  config::apply_config_for_test("dd_configuration_option = disabled\ndd_config_revert_on_disconnect = disabled\ngamepad_driver = all\n");
+  EXPECT_EQ(config::video.dd.configuration_option, config::video_t::dd_t::config_option_e::disabled);
+  EXPECT_FALSE(config::video.dd.config_revert_on_disconnect);
+  EXPECT_EQ(config::input.gamepad_driver, config::GAMEPAD_DRIVER_ALL);
+
+  config::video.dd = original_dd;
+}
+
 TEST_F(ConfigPersistenceTest, SelectsAllDriversOnlyForLicensedUsersWithoutAPreference) {
   EXPECT_FALSE(config::select_all_gamepad_drivers_if_licensed(false));
   EXPECT_TRUE(config::input.gamepad_driver.empty());

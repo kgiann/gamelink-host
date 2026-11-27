@@ -56,17 +56,17 @@ entry only for important changes (what was wrong or missing, what changed, how i
 ## Stream shell options
 
 GameLink adds these `gamelink.conf` options (code in `src/gamelink/stream_shell.*` and
-`src/platform/windows/gamelink_shell.*`). They all default to off, so a config without them behaves like upstream.
-They are not in the web UI, but the web UI keeps them when it saves the config. They take effect when the first client
-connects and are undone when the last one disconnects.
+`src/platform/windows/gamelink_shell.*`). They are all on by default; set one to `disabled` to get upstream's
+behaviour back. They are not in the web UI, but the web UI keeps them when it saves the config. They take effect when
+the first client connects and are undone when the last one disconnects.
 
 | Option                         | Default    | Effect                                                                                     |
 |--------------------------------|------------|--------------------------------------------------------------------------------------------|
-| `gamelink_hide_cursor`         | `disabled` | Keep the cursor out of the stream; on Windows also blank the system cursors.                |
-| `gamelink_hide_taskbar`        | `disabled` | Hide `Shell_TrayWnd` and every `Shell_SecondaryTrayWnd`, and keep them hidden. Windows.     |
-| `gamelink_focus_steam`         | `disabled` | Close Start or flyouts, park the cursor, reopen Big Picture on the streamed display.         |
-| `gamelink_keep_focus`          | `disabled` | Bring the game or Big Picture back, or close Start or a flyout, after 5 s in front.         |
-| `gamelink_sleep_on_disconnect` | `disabled` | Sleep the host after the last client disconnects, unless one reconnects first. Windows.     |
+| `gamelink_hide_cursor`         | `enabled`  | Keep the cursor out of the stream; on Windows also blank the system cursors.                |
+| `gamelink_hide_taskbar`        | `enabled`  | Hide `Shell_TrayWnd` and every `Shell_SecondaryTrayWnd`, and keep them hidden. Windows.     |
+| `gamelink_focus_steam`         | `enabled`  | Close Start or flyouts, park the cursor, reopen Big Picture on the streamed display.         |
+| `gamelink_keep_focus`          | `enabled`  | Bring the game or Big Picture back, or close Start or a flyout, after 5 s in front.         |
+| `gamelink_sleep_on_disconnect` | `enabled`  | Sleep the host after the last client disconnects, unless one reconnects first. Windows.     |
 | `gamelink_sleep_delay`         | `30`       | Seconds (0 to 3600) to wait before that sleep.                                             |
 
 Details:
@@ -102,27 +102,22 @@ Details:
   `virtual_display` is added when the GameLink virtual display is on, `actions` when the host actions API is).
 
 These replace `C:\Scripts\SteamPrepare.ps1`, `SteamReset.ps1`, `HideTaskbar.ps1`, `HideSystemCursor.ps1` and
-`FocusSteam.ps1` on g1. The g1 config for GameLink is:
+`FocusSteam.ps1` on g1.
 
-```
-gamelink_hide_cursor = enabled
-gamelink_hide_taskbar = enabled
-gamelink_focus_steam = enabled
-gamelink_keep_focus = enabled
-gamelink_sleep_on_disconnect = enabled
-gamelink_sleep_delay = 30
-dd_configuration_option = ensure_only_display
-dd_config_revert_on_disconnect = enabled
-```
-
+GameLink also changes two upstream defaults: `dd_configuration_option` is `ensure_only_display` (upstream: `disabled`)
+and `dd_config_revert_on_disconnect` is `enabled` (upstream: `disabled`), in the host and in the web UI.
 `ensure_only_display` switches the physical monitor off while a client is connected. With it left on
 (`ensure_primary`), Steam reopens Big Picture on the physical monitor even when the virtual display is primary and the
-cursor is on it, and games launched from Big Picture follow it there.
+cursor is on it, and games launched from Big Picture follow it there. Reverting on disconnect gives the monitor back
+and removes the virtual display when the last client leaves, rather than when the app quits.
+
+So a GameLink install with both drivers needs none of the GameLink options. g1's `gamelink.conf` sets only
+`gamelink_pad_swap_face_buttons = enabled` and `gamepad = switch` on top of upstream options such as `mouse`.
 
 ## GameLink pad (controllers)
 
-`gamepad_driver = gamelink` makes every client controller a **Switch Pro Controller, DualSense or Xbox Wireless
-Controller that Windows, SDL and Steam see as a Bluetooth pad**. Steam draws a controller's battery only for Bluetooth
+`gamepad_driver = gamelink`, the default on Windows, makes every client controller a **Switch Pro Controller, DualSense
+or Xbox Wireless Controller that Windows, SDL and Steam see as a Bluetooth pad**. Steam draws a controller's battery only for Bluetooth
 pads, so this is what makes the battery level the client reports show in Big Picture. Steam's UI code
 (`steamui\sp.js`) gates the battery icon on `is_bluetooth`. Steam opens pads through SDL, and SDL decides Bluetooth from
 the compatible IDs of the HID device's parent node. Virtual pads made with Windows' Virtual HID Framework
@@ -214,8 +209,8 @@ DualSense and Xbox nodes.
 `Steam\logs\controller.txt` shows a GameLink pad as `SDL Mapping for 57e/2009: 0500…` (`54c/ce6` for a DualSense,
 `45e/b13` for an Xbox pad). The leading `0500` is SDL's Bluetooth bus; a wired pad shows `0300`.
 
-Then set `gamepad_driver = gamelink` in `gamelink.conf` and restart the service. The value is conf-only: the web UI's
-driver list does not offer it, so set it in the file.
+Then restart the service. `gamepad_driver = gamelink` is the default on Windows, shown as "GameLink Pads" in the web
+UI's driver list; set `all` to go back to upstream's libvirtualhid-then-ViGEm order.
 
 Buttons map by position: the client's bottom face button is where Nintendo prints B. To map by label instead on Switch
 Pro pads, so the bottom button is the Switch A button (and the left one Y), add `gamelink_pad_swap_face_buttons =
@@ -226,7 +221,8 @@ enabled`, also conf-only. DualSense and Xbox pads always map by position, which 
 `gamelink_virtual_display = enabled` makes the host **create its own virtual display at the mode the client asks for**
 (the width, height and frame rate in its launch or resume request) when the first client connects, stream that
 display, and remove it after the last client disconnects. The separately installed MTT Virtual Display Driver and its
-fixed mode list are then not needed. The option is off by default and conf-only (not in the web UI). Code:
+fixed mode list are then not needed. The option is on by default on Windows (off elsewhere) and conf-only (not in the
+web UI). Code:
 `src/gamelink/virtual_display.*` (options, mode choice, create/remove state machine) and
 `src/platform/windows/gamelink_vdisplay*.*` (the driver client); the hooks are in `src/display_device.cpp`.
 
@@ -260,7 +256,8 @@ How it works:
   `dd_config_revert_delay` after the disconnect, the sleep delay is longer). If the host sleeps mid-stream and the display
   is gone on wake, it is the same as a crash.
 - **Fallback:** if the driver is missing or creating the display fails, the host logs it and streams the configured
-  `output_name` instead, so the MTT display keeps working while both are installed.
+  `output_name` instead, or the primary display when it is unset. A host without SudoVDA therefore streams as upstream
+  does, with an error line in the log for each stream.
 - `GameLinkFeatures` in `/serverinfo` lists `virtual_display` while the option is on.
 
 The display shows up as monitor "GameLink" (`Root\SudoMaker\SudoVDA` adapter) with the same monitor ID every time, so
@@ -283,8 +280,9 @@ mode, so test-signing mode is not needed. `gamelink\vdd\build-vdd.ps1` builds wi
 `build\gamelinkvdd\` and `build\gamelinkvddctl.exe`); run it and `install-vdd.ps1` again to update. An update
 usually needs a reboot before Windows loads the new driver (the script says so); the old one keeps working until then.
 
-Then add `gamelink_virtual_display = enabled` to `gamelink.conf` and restart `GameLinkService`. `output_name` can stay
-as it is: it is only used when the virtual display cannot be created.
+Then restart `GameLinkService`; `gamelink_virtual_display` is on by default. `output_name` is only used when the
+virtual display cannot be created, and with no stream running (at startup, the host probes encoders on it). Left
+unset, both use the primary display.
 
 `build\gamelinkvddctl.exe` (elevated, not while streaming) checks the driver without a stream: `status` prints the
 protocol version and watchdog, `add 3840 2160 120 30` adds the GameLink display at that mode for 30 s, and `remove`
@@ -298,8 +296,9 @@ gamelink\vdd\uninstall-vdd.ps1      # elevated; set gamelink_virtual_display = d
 
 ### Going back to the MTT driver
 
-While the MTT driver is still installed, set `gamelink_virtual_display = disabled` (or remove the line) and restart
-`GameLinkService`: the host streams `output_name` (the MTT display) again, nothing else changes. Uninstall SudoVDA with
+While the MTT driver is still installed, set `gamelink_virtual_display = disabled` and `output_name` to the MTT
+display's device ID (`{9acddf6d-43cc-576e-9aff-0c5fc80b4cc8}` on g1), and restart `GameLinkService`: the host streams the
+MTT display again, nothing else changes. Uninstall SudoVDA with
 `uninstall-vdd.ps1` if wanted.
 
 Once the virtual display has been checked on a live stream, MTT can be removed (elevated): `pnputil /remove-device

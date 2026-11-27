@@ -44,6 +44,11 @@ namespace config {
   inline constexpr std::string_view GAMEPAD_DRIVER_VIGEMBUS = "vigembus";  ///< Allow only ViGEmBus for Windows gamepads.
   inline constexpr std::string_view GAMEPAD_DRIVER_NONE = "none";  ///< Disable virtual gamepads on Windows and macOS.
   inline constexpr std::string_view GAMEPAD_DRIVER_GAMELINK = "gamelink";  ///< GameLink: Bluetooth Switch Pro pads from the GameLink pad driver, then the other drivers.
+#ifdef _WIN32
+  inline constexpr std::string_view GAMEPAD_DRIVER_DEFAULT = GAMEPAD_DRIVER_GAMELINK;  ///< GameLink: Windows uses GameLink pads, then every other driver, unless configured otherwise.
+#else
+  inline constexpr std::string_view GAMEPAD_DRIVER_DEFAULT = "";  ///< No preference: macOS uses Virtual HID Broker.
+#endif
 
   // track modified config options
   inline config_map_t modified_config_settings;  ///< Configuration keys changed during the current parse or UI update.

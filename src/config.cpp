@@ -784,14 +784,14 @@ namespace config {
     {},  // output_name
 
     {
-      video_t::dd_t::config_option_e::disabled,  // configuration_option
+      video_t::dd_t::config_option_e::ensure_only_display,  // configuration_option (GameLink: only the streamed display)
       video_t::dd_t::resolution_option_e::automatic,  // resolution_option
       {},  // manual_resolution
       video_t::dd_t::refresh_rate_option_e::automatic,  // refresh_rate_option
       {},  // manual_refresh_rate
       video_t::dd_t::hdr_option_e::automatic,  // hdr_option
       3s,  // config_revert_delay
-      {},  // config_revert_on_disconnect
+      true,  // config_revert_on_disconnect (GameLink: also removes the virtual display)
       {},  // mode_remapping
       {}  // wa
     },  // display_device
@@ -855,7 +855,7 @@ namespace config {
     std::chrono::duration<double> {1 / 24.9},  // key_repeat_period
 
     "auto",  // Default gamepad profile.
-    {},  // Windows requests a backend choice; macOS defaults to Virtual HID Broker.
+    std::string {GAMEPAD_DRIVER_DEFAULT},  // GameLink: GameLink pads first on Windows; macOS defaults to Virtual HID Broker.
     true,  // back as touchpad click enabled for PlayStation-style gamepads
     true,  // client gamepads with motion events use PlayStation-style emulation
     true,  // client gamepads with touchpads use PlayStation-style emulation

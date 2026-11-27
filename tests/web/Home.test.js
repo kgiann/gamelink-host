@@ -107,6 +107,14 @@ describe('development broker home notice', () => {
     wrapper.unmount()
   })
 
+  it('does not ask Windows users to choose a backend when the config names none', async () => {
+    const wrapper = await mountHome('windows', { gamepadDriver: '' })
+
+    expect(wrapper.vm.gamepadDriver).toBe('gamelink')
+    expect(wrapper.text()).not.toContain('index.gamepad_driver_choice_title')
+    wrapper.unmount()
+  })
+
   it('does not show a broker card when gamepads are disabled', async () => {
     const wrapper = await mountHome('macos', { gamepadDriver: 'none' })
 

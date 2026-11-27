@@ -341,6 +341,8 @@ namespace {
       config::input.key_rightalt_to_key_win = false;
       // Keep every emission on the calling thread so the recorded order is deterministic.
       config::input.key_repeat_delay = 0ms;
+      // Keep GameLink's default pad backend out of the fake runtime: it would drive the host's real pad driver.
+      config::input.gamepad_driver.clear();
 
       auto platform_input = platf::input();
       ASSERT_TRUE(platform_input);

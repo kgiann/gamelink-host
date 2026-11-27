@@ -164,7 +164,7 @@ function addRemappingEntry() {
                 <Checkbox id="dd_config_revert_on_disconnect"
                   locale-prefix="config"
                   v-model="config.dd_config_revert_on_disconnect"
-                  default="false"
+                  default="true"
                 ></Checkbox>
               </div>
 

@@ -149,9 +149,17 @@ namespace {
   }
 }  // namespace
 
-TEST(GameLinkVirtualDisplayConfigTest, DefaultsKeepUpstreamBehaviour) {
+TEST(GameLinkVirtualDisplayConfigTest, ValueInitialisedOptionsTurnTheDisplayOff) {
   vd::config_t options;
   EXPECT_FALSE(options.enabled);
+}
+
+TEST(GameLinkVirtualDisplayConfigTest, HostDefaultIsOnWhereThereIsABackend) {
+#ifdef _WIN32
+  EXPECT_TRUE(vd::defaults.enabled);
+#else
+  EXPECT_FALSE(vd::defaults.enabled);
+#endif
 }
 
 TEST(GameLinkVirtualDisplayConfigTest, ParsesAndConsumesTheOption) {

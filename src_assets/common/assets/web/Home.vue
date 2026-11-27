@@ -192,7 +192,8 @@
         this.notifyPreReleases = config.notify_pre_releases;
         this.platform = config.platform;
         this.controllerEnabled = config.controller !== "disabled";
-        this.gamepadDriver = config.gamepad_driver || '';
+        // GameLink: Windows uses GameLink pads when the config names no backend.
+        this.gamepadDriver = config.gamepad_driver || (this.platform === 'windows' ? 'gamelink' : '');
         this.version = new SunshineVersion(null, config.version);
         try {
           const response = await fetch('./api/permissions');
@@ -392,7 +393,7 @@
           });
         }
         if (this.virtualhidLicense && !this.virtualhidLicense.licensed) {
-          const licenseMessageKey = this.gamepadDriver === 'all' && vigembusUsable ?
+          const licenseMessageKey = (this.gamepadDriver === 'all' || this.gamepadDriver === 'gamelink') && vigembusUsable ?
             'index.virtualhid_license_invalid_fallback_desc' :
             'index.virtualhid_license_invalid_desc';
           messages.push({ key: licenseMessageKey });

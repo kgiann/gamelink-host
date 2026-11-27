@@ -675,7 +675,7 @@
             return 'troubleshooting.virtual_gamepad_vigembus_desc';
           }
           if (this.virtualhid.installed && this.virtualhidLicense.licensed) {
-            return this.gamepadDriver === 'all' ?
+            return this.gamepadDriver === 'all' || this.gamepadDriver === 'gamelink' ?
               'troubleshooting.virtual_gamepad_licensed_all_desc' :
               'troubleshooting.virtual_gamepad_licensed_desc';
           }
@@ -809,7 +809,8 @@
           .then((r) => r.json())
           .then((r) => {
             this.platform = r.platform;
-            this.gamepadDriver = r.gamepad_driver || '';
+            // GameLink: Windows uses GameLink pads when the config names no backend.
+            this.gamepadDriver = r.gamepad_driver || (this.platform === 'windows' ? 'gamelink' : '');
             this.refreshPermissions();
             // The Windows broker also backs relative mouse input when gamepads are disabled.
             if (this.platform === 'windows' || this.platform === 'macos') {

@@ -45,7 +45,7 @@
       "external_audio": "disabled",
       "adapter_name": "",
       "output_name": "",
-      "dd_configuration_option": "disabled",
+      "dd_configuration_option": "ensure_only_display",
       "dd_resolution_option": "auto",
       "dd_manual_resolution": "",
       "dd_refresh_rate_option": "auto",
@@ -53,7 +53,7 @@
       "dd_hdr_option": "auto",
       "dd_wa_hdr_toggle_delay": 0,
       "dd_config_revert_delay": 3000,
-      "dd_config_revert_on_disconnect": "disabled",
+      "dd_config_revert_on_disconnect": "enabled",
       "dd_mode_remapping": {
         "mixed": [],
         "resolution_only": [],

@@ -110,6 +110,8 @@ namespace {
       config::input.controller = true;
       config::input.mouse = true;
       config::input.gamepad = "xseries";
+      // Keep GameLink's default pad backend out of the fake runtime: it would drive the host's real pad driver.
+      config::input.gamepad_driver.clear();
 
       auto platform_input = platf::input();
       ASSERT_TRUE(platform_input);

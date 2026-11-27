@@ -18,7 +18,7 @@
 using namespace std::literals;
 
 namespace gamelink::vdisplay {
-  config_t config;
+  config_t config = defaults;
 
   namespace {
     std::mutex global_mutex;  ///< Guards global_controller.

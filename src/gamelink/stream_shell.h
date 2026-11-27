@@ -29,7 +29,9 @@ namespace gamelink::shell {
   constexpr int protocol_version = 1;
 
   /**
-   * @brief Stream shell options read from `sunshine.conf`. Every feature defaults to off.
+   * @brief Stream shell options read from `gamelink.conf`.
+   *
+   * A value-initialised `config_t` turns every feature off; the host starts from `defaults`.
    */
   struct config_t {
     bool hide_cursor = false;  ///< Stop drawing the cursor into the stream while streaming.
@@ -41,7 +43,19 @@ namespace gamelink::shell {
   };
 
   /**
-   * @brief Active stream shell options.
+   * @brief The host's defaults for a config without stream shell options: every feature on, 30 s sleep delay.
+   */
+  inline constexpr config_t defaults {
+    .hide_cursor = true,
+    .hide_taskbar = true,
+    .focus_steam = true,
+    .sleep_on_disconnect = true,
+    .sleep_delay = std::chrono::seconds {30},
+    .keep_focus = true,
+  };
+
+  /**
+   * @brief Active stream shell options, starting from `defaults`.
    */
   extern config_t config;
 

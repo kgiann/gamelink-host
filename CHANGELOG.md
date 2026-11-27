@@ -5,6 +5,14 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### GameLink features on by default
+- A fresh install behaved like upstream until a list of GameLink options was added to `gamelink.conf`.
+- The stream shell options, the virtual display (Windows) and `gamepad_driver = gamelink` (Windows) are now on by
+  default, and `dd_configuration_option` / `dd_config_revert_on_disconnect` default to `ensure_only_display` /
+  `enabled`; each can still be set back. Without SudoVDA or the pad driver the host streams the configured or primary
+  display and uses the other gamepad drivers. The web UI shows "GameLink Pads" as the Windows default.
+- Unit and web UI tests for the defaults; checked on g1 with a trimmed `gamelink.conf`.
+
 ### Host actions API with per-client permissions (Windows)
 - A client could not sleep the host on demand, cancel a pending sleep, or quit a game that hung on exit (GTA V had to
   be closed by hand on g1), and nothing controlled which paired client may do what.

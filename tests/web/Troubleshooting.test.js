@@ -274,6 +274,15 @@ describe('virtual input troubleshooting', () => {
     wrapper.unmount()
   })
 
+  it('treats a missing Windows backend as GameLink pads with every fallback', async () => {
+    const wrapper = await mountTroubleshooting('windows', '')
+
+    expect(wrapper.vm.gamepadDriver).toBe('gamelink')
+    expect(wrapper.vm.virtualInputDescriptionKey).not.toBe('troubleshooting.virtual_gamepad_unset_desc')
+    expect(wrapper.findAll('.driver-table-shell tbody tr')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
   it('shows distinct icons for granted, unrequested, and unknown permissions', async () => {
     const wrapper = await mountTroubleshooting('macos', 'all', {}, [
       { id: 'notifications', status: 'granted', required: false },

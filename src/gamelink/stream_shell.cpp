@@ -21,7 +21,7 @@
 using namespace std::literals;
 
 namespace gamelink::shell {
-  config_t config;
+  config_t config = defaults;
 
   namespace {
     /**
