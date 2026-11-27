@@ -5,6 +5,13 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Display changes stick after wake
+- After g1 woke, the virtual display did not stay the only or primary display: Windows restored its saved layout a
+  moment after the switch, so Steam and games opened on the physical monitor. Upstream regression
+  SunshineStream/Sunshine#5942 (display changes no longer saved to Windows' display database).
+- `src/display_device.cpp` passes `true` to `WinDisplayDevice` again, the candidate fix from upstream #6140.
+- Checked on g1 after a wake: the Dell stays off while streaming and the game opens on the virtual display.
+
 ### Host renamed to GameLink
 - The fork still presented itself as Sunshine.
 - `project(GameLink)`, so logs, tray and version strings say GameLink; on Windows the host builds as `gamelink.exe` and

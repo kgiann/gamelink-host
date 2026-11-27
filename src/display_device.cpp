@@ -741,7 +741,10 @@ namespace display_device {
       DD_DATA.persistence_watch.reset();
 #ifdef _WIN32
       return std::make_unique<SettingsManager>(
-        std::make_shared<WinDisplayDevice>(std::make_shared<WinApiLayer>(), false),
+        // GameLink: save display changes to Windows' database again. Without it Windows restores its saved layout when
+        // the displays were off at connect (after wake), so the virtual display does not stay the only/primary one.
+        // Upstream SunshineStream/Sunshine#5942, candidate fix tested in #6140.
+        std::make_shared<WinDisplayDevice>(std::make_shared<WinApiLayer>(), true),
         std::make_shared<sunshine_audio_context_t>(),
         std::make_unique<PersistentState>(make_persistence_watch(persistence_filepath)),
         WinWorkarounds {
