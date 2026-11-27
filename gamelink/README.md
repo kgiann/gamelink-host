@@ -121,34 +121,56 @@ cursor is on it, and games launched from Big Picture follow it there.
 
 ## GameLink pad (controllers)
 
-`gamepad_driver = gamelink` makes every client controller a **Nintendo Switch Pro Controller that Windows, SDL and
-Steam see as a Bluetooth pad**. Steam draws a controller's battery only for Bluetooth pads, so this is what makes the
-battery level the client reports show in Big Picture. Steam's UI code (`steamui\sp.js`) gates the battery icon on
-`is_bluetooth`. Steam opens pads through SDL, and SDL decides Bluetooth from the compatible IDs of the HID device's
-parent node. Virtual pads made with Windows' Virtual HID Framework (libvirtualhid, libvirtualgamepad) have no compatible
-IDs, so they always count as wired USB.
+`gamepad_driver = gamelink` makes every client controller a **Switch Pro Controller, DualSense or Xbox Wireless
+Controller that Windows, SDL and Steam see as a Bluetooth pad**. Steam draws a controller's battery only for Bluetooth
+pads, so this is what makes the battery level the client reports show in Big Picture. Steam's UI code
+(`steamui\sp.js`) gates the battery icon on `is_bluetooth`. Steam opens pads through SDL, and SDL decides Bluetooth from
+the compatible IDs of the HID device's parent node. Virtual pads made with Windows' Virtual HID Framework
+(libvirtualhid, libvirtualgamepad) have no compatible IDs, so they always count as wired USB.
+
+Which kind a controller becomes follows the `gamepad` setting:
+
+| `gamepad` | Pad |
+| --- | --- |
+| `auto` (default) | From the type the client reports: Nintendo → Switch Pro, PlayStation → DualSense, Xbox → Xbox. A controller the client cannot identify becomes a DualSense. |
+| `switch` | Always Switch Pro |
+| `ds4`, `ds5` | Always DualSense |
+| `x360`, `xone`, `xseries` | Always Xbox |
+
+The GameLink client sets the reported type per controller ("Report to Host As" on the controller's remap screen), so
+with `auto` each controller can be a different kind.
+
+| Kind | Nodes | IDs | Battery in Steam | Gyro | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Switch Pro | `0000`-`0003` | 057E:2009 | yes | yes | Checked on g1. Touchpad dropped. |
+| DualSense | `0004`-`0007` | 054C:0CE6 | expected | yes | Follows SDL's HIDAPI PS5 Bluetooth path. Touchpad not forwarded yet. |
+| Xbox | `0008`-`0011` | 045E:0B13 | expected | no | SDL 3.4+ leaves Windows HID Xbox pads to XInput, which needs Microsoft's xinputhid filter this pad does not have, so Steam may ignore it. Check on g1 before relying on it; until then prefer `PlayStation` for Xbox controllers in the client. |
 
 How it works:
 
-- `gamelink/driver` is a UMDF 2 HID minidriver, one instance per pad. It answers the Switch Pro's Bluetooth protocol
-  (device info, SPI calibration reads, simple 0x3F and full 0x30 reports, IMU and player light subcommands, rumble).
-  The protocol code is shared with the host in `src/gamelink/pad/switch_pro.cpp` (parts adapted from
-  Nonary/libvirtualgamepad, MIT).
-- Each pad is a root device node `ROOT\GAMELINKPAD\0000`-`0003` with the compatible ID `GAMELINKPAD\BTHENUM`. SDL only
+- `gamelink/driver` is a UMDF 2 HID minidriver, one instance per pad. The node number picks the kind
+  (`gamelink::pad::kind_of_node`), and the kind's `gamelink::pad::device_t` answers its console protocol. The protocol
+  code is shared with the host in `src/gamelink/pad/`: `switch_pro.cpp` (device info, SPI calibration reads, simple
+  0x3F and full 0x30 reports, IMU and player light subcommands, rumble; parts adapted from Nonary/libvirtualgamepad,
+  MIT), `dualsense.cpp` (CRC-sealed 0x31 reports, pairing, firmware and calibration feature reports, rumble and player
+  LEDs from the 0x31 output) and `xbox.cpp` (0x01 state, 0x04 battery and 0x03 rumble reports). Layouts follow SDL's
+  HIDAPI drivers, which is what Steam reads them with.
+- Each pad is a root device node `ROOT\GAMELINKPAD\0000`-`0011` with the compatible ID `GAMELINKPAD\BTHENUM`. SDL only
   looks for the substring `BTHENUM`, and no Windows INF matches this ID, so driver ranking cannot pick the inbox
   Bluetooth HID driver instead.
-- The host enables a slot's node when a client controller arrives and turns it off when the controller leaves or its
-  client disconnects, so idle pads are not in Steam's list. A pad appears about 35 ms after enabling. The host sends
-  state with vendor feature report 0xA0 and polls rumble from 0xA1 every 4 ms. At startup it turns off any pad a crash
-  left enabled.
+- The host enables a node when a client controller arrives and turns it off when the controller leaves or its client
+  disconnects, so idle pads are not in Steam's list. A pad appears about 35 ms after enabling. The host sends state
+  with vendor feature report 0xA0 and polls rumble from 0xA1 every 4 ms. At startup it turns off any pad a crash left
+  enabled.
 - Turning a pad off is an unplug, then a disable. Steam's web helper keeps every Switch pad open and vetoes a plain
   disable (Kernel-PnP event 225), and each vetoed attempt made Steam drop and re-add the pad. So the host first sends
   feature report 0xA2, and the driver fails its device (`WdfDeviceSetFailed`): Windows surprise-removes the pad, as
   when a Bluetooth pad goes out of range, and nothing can veto that. The next enable restarts a node left failed.
-- Up to four pads. A fifth controller, or any controller while the driver is missing, falls through to libvirtualhid
-  and then ViGEm as with `gamepad_driver = all`, so the libvirtualhid path stays usable.
-- Gyro and accelerometer are requested from the client at 100 Hz. Touchpad events are dropped (the Pro Controller has
-  none). The Switch player lights have no Moonlight equivalent, so they stay on the host.
+- Up to four pads of each kind. When the wanted kind has no free node, for example with a driver installed before the
+  DualSense and Xbox nodes existed, the controller takes another GameLink kind. Only when every node is taken, or the
+  driver is missing, does it fall through to libvirtualhid and then ViGEm as with `gamepad_driver = all`.
+- Gyro and accelerometer are requested from the client at 100 Hz for Switch Pro and DualSense pads. The Switch player
+  lights and DualSense lightbar have no Moonlight equivalent, so they stay on the host.
 
 ### Build, install and remove the driver
 
@@ -179,22 +201,25 @@ To update the driver, run `build-driver.ps1` then `install-driver.ps1` again. Ea
 Windows takes the new package. Existing nodes pick it up when they are next enabled, or straight away after
 `pnputil /restart-device "ROOT\GAMELINKPAD\0000"`.
 
-`gamelinkpadctl.exe` (elevated) checks a pad without a stream:
+`install-driver.ps1` creates all twelve nodes; run it again after updating from a four-node install to add the
+DualSense and Xbox nodes.
+
+`gamelinkpadctl.exe` (elevated) checks a pad without a stream (`N` is the node, 0-11):
 
 - `status` lists the nodes.
 - `enable N` and `disable N` switch a node.
 - `unplug N` sends the unplug request (0xA2) to an enabled pad.
 - `test N 40 60` enables slot N for 60 s with a 40 % discharging battery and presses B once a second.
 
-`Steam\logs\controller.txt` shows a GameLink pad as `SDL Mapping for 57e/2009: 0500…`. The leading `0500` is SDL's
-Bluetooth bus; a wired pad shows `0300`.
+`Steam\logs\controller.txt` shows a GameLink pad as `SDL Mapping for 57e/2009: 0500…` (`54c/ce6` for a DualSense,
+`45e/b13` for an Xbox pad). The leading `0500` is SDL's Bluetooth bus; a wired pad shows `0300`.
 
 Then set `gamepad_driver = gamelink` in `gamelink.conf` and restart the service. The value is conf-only: the web UI's
 driver list does not offer it, so set it in the file.
 
-Buttons map by position: the client's bottom face button is where Nintendo prints B. To map by label instead, so the
-bottom button is the Switch A button (and the left one Y), add `gamelink_pad_swap_face_buttons = enabled`, also
-conf-only. Steam's own "Use Nintendo Button Layout" setting changes what Steam does with the buttons, on top of this.
+Buttons map by position: the client's bottom face button is where Nintendo prints B. To map by label instead on Switch
+Pro pads, so the bottom button is the Switch A button (and the left one Y), add `gamelink_pad_swap_face_buttons =
+enabled`, also conf-only. DualSense and Xbox pads always map by position, which matches their labels. Steam's own "Use Nintendo Button Layout" setting changes what Steam does with the buttons, on top of this.
 
 ## GameLink virtual display
 

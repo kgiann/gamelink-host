@@ -265,7 +265,7 @@ TEST(GameLinkPadKinds, XboxState) {
   EXPECT_EQ(r.size(), 17u);
   EXPECT_EQ(r[0], 0x01);
   EXPECT_EQ(pad::get_u16(&r[1]), 0);
-  EXPECT_EQ(pad::get_u16(&r[3]), 0);  // The pad's Y grows downward: up is 0.
+  EXPECT_EQ(pad::get_u16(&r[3]), 1);  // The pad's Y grows downward; negating 32767 lands one short of 0.
   EXPECT_EQ(pad::get_u16(&r[5]), 0x8000);
   EXPECT_EQ(pad::get_u16(&r[9]), 1023);  // 10-bit trigger.
   EXPECT_EQ(r[13], 5);  // Hat south.

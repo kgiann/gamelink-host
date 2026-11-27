@@ -40,6 +40,7 @@ namespace gamelink::pad {
        * @return The axis value.
        */
       std::uint16_t axis(std::int16_t value, bool invert) {
+        // Negating keeps the centre at 0x8000, as on a real pad; full up lands on 1 rather than 0.
         const std::int32_t signed_value = invert ? -static_cast<std::int32_t>(value) : value;
         return static_cast<std::uint16_t>(std::clamp<std::int32_t>(signed_value + 32768, 0, 0xFFFF));
       }
