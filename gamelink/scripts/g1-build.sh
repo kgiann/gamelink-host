@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Build gamelink-host on Windows (MSYS2 UCRT64). Usage: g1-build.sh [branch] [--reconfigure]
+# Build gamelink-host on Windows (MSYS2 UCRT64).
+# Usage: g1-build.sh [branch] [--reconfigure] [--tests] [--filter=GTEST_FILTER]
+# --tests turns on BUILD_TESTS (it stays on in the build directory) and runs test_sunshine afterwards.
 # Native Node.js is required for the web UI (winget install OpenJS.NodeJS.LTS).
 set -euo pipefail
 export PATH="$PATH:/c/Program Files/nodejs"
 cd "$(dirname "$0")/../.."
 
-branch="" reconfigure=0
+branch="" reconfigure=0 tests=0 filter=""
 for arg in "$@"; do
   case "$arg" in
     --reconfigure) reconfigure=1 ;;
+    --tests) tests=1 ;;
+    --filter=*) tests=1 filter="${arg#--filter=}" ;;
     *) branch="$arg" ;;
   esac
 done
@@ -25,5 +29,13 @@ if [ "$reconfigure" = 1 ] || [ ! -f build/build.ninja ]; then
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DSUNSHINE_ASSETS_DIR=assets
 fi
+if [ "$tests" = 1 ] && ! grep -q '^BUILD_TESTS:BOOL=ON' build/CMakeCache.txt; then
+  cmake -B build -DBUILD_TESTS=ON
+fi
 ninja -C build
 echo "built $(git rev-parse --short HEAD) on $(git branch --show-current): build/sunshine.exe"
+
+if [ "$tests" = 1 ]; then
+  cd build/tests
+  ./test_sunshine.exe ${filter:+--gtest_filter="$filter"}
+fi

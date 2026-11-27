@@ -5,6 +5,22 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Native stream shell (Windows)
+- The taskbar, cursor and Steam focus were handled by prep-cmd scripts on g1, which were not crash-safe; there was no
+  sleep on disconnect and no way for the client to tell a GameLink host.
+- New conf-only options, all off by default: `gamelink_hide_cursor`, `gamelink_hide_taskbar`, `gamelink_focus_steam`,
+  `gamelink_sleep_on_disconnect`, `gamelink_sleep_delay`, `gamelink_keep_focus` (`src/gamelink/stream_shell.*`,
+  `src/platform/windows/gamelink_shell.*`; hooks in `stream.cpp`, `config.cpp`, `main.cpp`). The taskbar is restored
+  at startup if `config\gamelink_shell.state` says it was left hidden. Steam focus parks the cursor on the streamed
+  display and reopens Big Picture there, unless a game is already running. A launch or resume request cancels a
+  pending sleep. Keep focus brings the game or Big Picture back when the desktop stays in front for 5 s, as when a
+  game hangs while quitting. `/serverinfo` adds `GameLinkVersion` and `GameLinkFeatures`.
+- Cursor hiding also blanks the Windows system cursors while streaming, since a game's cursor showed up in the frame
+  with capture-side hiding alone.
+- Deployed on g1; the 43 new unit tests pass. Checked on a live stream from the Apple TV: taskbar hidden, Big Picture
+  in front, sleep 30 s after disconnect. Cursor stays hidden in
+  GTA V. Keep focus is not yet checked on a live stream.
+
 ### Host MAC and broadcast address out of git
 - `wake-g1.sh` carried g1's MAC and the LAN broadcast address as defaults, in a public fork.
 - They now come from an untracked file, `~/.config/gamelink/host.env` (or `GAMELINK_CONFIG`), or from the environment;

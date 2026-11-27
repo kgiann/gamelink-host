@@ -35,6 +35,7 @@
 #include "confighttp.h"
 #include "display_device.h"
 #include "entry_handler.h"
+#include "gamelink/stream_shell.h"
 #include "globals.h"
 #include "httpcommon.h"
 #include "logging.h"
@@ -295,6 +296,9 @@ int main(int argc, char *argv[]) {
   if (!display_device_deinit_guard) {
     BOOST_LOG(error) << "Display device session failed to initialize"sv;
   }
+
+  // GameLink: restores a taskbar left hidden by a crash, then applies the stream shell around streams.
+  auto gamelink_shell_deinit_guard = gamelink::shell::init(platf::appdata() / "gamelink_shell.state");
 
 #ifdef _WIN32
   // Modify relevant NVIDIA control panel settings if the system has corresponding gpu

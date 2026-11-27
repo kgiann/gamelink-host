@@ -27,6 +27,7 @@
 #include "config.h"
 #include "display_device.h"
 #include "file_handler.h"
+#include "gamelink/stream_shell.h"
 #include "globals.h"
 #include "httpcommon.h"
 #include "logging.h"
@@ -1312,6 +1313,8 @@ namespace nvhttp {
     tree.put("root.PairStatus", pair_status);
     tree.put("root.currentgame", current_appid);
     tree.put("root.state", current_appid > 0 ? "SUNSHINE_SERVER_BUSY" : "SUNSHINE_SERVER_FREE");
+    tree.put("root.GameLinkVersion", gamelink::shell::protocol_version);
+    tree.put("root.GameLinkFeatures", gamelink::shell::features());
 
     std::ostringstream data;
 
@@ -1378,6 +1381,7 @@ namespace nvhttp {
    */
   void launch(bool &host_audio, resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
+    gamelink::shell::client_connecting();
 
     pt::ptree tree;
     bool revert_display_configuration {false};
@@ -1496,6 +1500,7 @@ namespace nvhttp {
    */
   void resume(bool &host_audio, resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
+    gamelink::shell::client_connecting();
 
     pt::ptree tree;
     auto g = util::fail_guard([&]() {

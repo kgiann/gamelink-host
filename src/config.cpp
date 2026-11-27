@@ -26,6 +26,7 @@
 #include "config.h"
 #include "entry_handler.h"
 #include "file_handler.h"
+#include "gamelink/stream_shell.h"
 #include "logging.h"
 #include "nvhttp.h"
 #include "platform/common.h"
@@ -2009,6 +2010,8 @@ namespace config {
 
       vars.erase(it);
     }
+
+    gamelink::shell::apply_config(vars, gamelink::shell::config);
 
     if (sunshine.min_log_level <= 3) {
       for (auto &[var, _] : vars) {
