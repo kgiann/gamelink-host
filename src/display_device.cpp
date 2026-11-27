@@ -25,6 +25,7 @@
 
 // local includes
 #include "audio.h"
+#include "gamelink/virtual_display.h"
 #include "platform/common.h"
 #include "rtsp.h"
 
@@ -791,6 +792,7 @@ namespace display_device {
     void try_revert_settings(const bool try_once, StringSet &tried_out_devices, const std::shared_ptr<watched_settings_persistence_t> &persistence_watch, SettingsManagerInterface &settings_iface, SchedulerStopToken &stop_token) {
       if (try_once) {
         std::ignore = settings_iface.revertSettings();
+        gamelink::vdisplay::reverted();  // GameLink: remove the virtual display once the layout is back.
         stop_token.requestStop();
         return;
       }
@@ -818,6 +820,9 @@ namespace display_device {
 
       using enum SettingsManagerInterface::RevertResult;
       const auto result {settings_iface.revertSettings()};
+      if (result == Ok) {
+        gamelink::vdisplay::reverted();  // GameLink: remove the virtual display once the layout is back.
+      }
       // A saved record after success means an unplugged display still has HDR, mode, or primary settings to restore.
       const bool restores_pending {persistence_watch && persistence_watch->has_pending_restores()};
       if (result == Ok && !restores_pending) {
@@ -953,6 +958,8 @@ namespace display_device {
   }
 
   void configure_display(const config::video_t &video_config, const rtsp_stream::launch_session_t &session) {
+    // GameLink: create the virtual display and point output_name at it; reverts inside this call keep the display.
+    const auto gamelink_vdisplay_guard {gamelink::vdisplay::prepare(session)};
     const auto result {parse_configuration(video_config, session)};
     if (const auto *parsed_config {std::get_if<SingleDisplayConfiguration>(&result)}; parsed_config) {
       configure_display(*parsed_config);
@@ -1002,6 +1009,7 @@ namespace display_device {
   }
 
   void revert_configuration() {
+    gamelink::vdisplay::revert_requested();  // GameLink: remove the virtual display after the revert, or after a deadline.
     std::lock_guard lock {DD_DATA.mutex};
     revert_configuration_unlocked(revert_option_e::try_indefinitely_with_delay);
   }

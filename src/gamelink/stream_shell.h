@@ -79,6 +79,8 @@ namespace gamelink::shell {
   /**
    * @brief Comma-separated list of the stream shell features enabled in the active configuration on this platform.
    *
+   * Ends with `virtual_display` when the GameLink virtual display is enabled.
+   *
    * @return Feature names for `/serverinfo`.
    */
   std::string features();

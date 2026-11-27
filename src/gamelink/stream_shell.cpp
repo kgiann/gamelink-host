@@ -13,6 +13,7 @@
 
 // local includes
 #include "src/gamelink/stream_shell.h"
+#include "src/gamelink/virtual_display.h"
 #include "src/globals.h"
 #include "src/logging.h"
 
@@ -136,7 +137,11 @@ namespace gamelink::shell {
   }
 
   std::string features() {
-    return features(config, platform_supported());
+    auto result = features(config, platform_supported());
+    if (vdisplay::config.enabled && platform_supported()) {
+      result += result.empty() ? "virtual_display"sv : ",virtual_display"sv;
+    }
+    return result;
   }
 
   bool null_backend_t::hide_taskbar() {

@@ -98,7 +98,8 @@ Details:
 - **Sleep:** `SetSuspendState` (sleep, not hibernate, wake events allowed so Wake-on-LAN keeps working). A client's launch or
   resume request during the grace period cancels it, before its stream starts; the log says `GameLink: sleep cancelled`.
 - **Client detection:** `/serverinfo` always has `<GameLinkVersion>1</GameLinkVersion>` and
-  `<GameLinkFeatures>` with the enabled features, for example `cursor,taskbar,steam_focus,keep_focus,sleep` (empty if none).
+  `<GameLinkFeatures>` with the enabled features, for example `cursor,taskbar,steam_focus,keep_focus,sleep` (empty if none;
+  `virtual_display` is added when the GameLink virtual display is on).
 
 These replace `C:\Scripts\SteamPrepare.ps1`, `SteamReset.ps1`, `HideTaskbar.ps1`, `HideSystemCursor.ps1` and
 `FocusSteam.ps1` on g1. The g1 config for GameLink is:
@@ -188,6 +189,94 @@ driver list does not offer it, so set it in the file.
 Buttons map by position: the client's bottom face button is where Nintendo prints B. To map by label instead, so the
 bottom button is the Switch A button (and the left one Y), add `gamelink_pad_swap_face_buttons = enabled`, also
 conf-only. Steam's own "Use Nintendo Button Layout" setting changes what Steam does with the buttons, on top of this.
+
+## GameLink virtual display
+
+`gamelink_virtual_display = enabled` makes the host **create its own virtual display at the mode the client asks for**
+(the width, height and frame rate in its launch or resume request) when the first client connects, stream that
+display, and remove it after the last client disconnects. The separately installed MTT Virtual Display Driver and its
+fixed mode list are then not needed. The option is off by default and conf-only (not in the web UI). Code:
+`src/gamelink/virtual_display.*` (options, mode choice, create/remove state machine) and
+`src/platform/windows/gamelink_vdisplay*.*` (the driver client); the hooks are in `src/display_device.cpp`.
+
+The driver is [SudoVDA](https://github.com/SudoMaker/SudoVDA) (MIT/CC0, the driver Apollo uses), built from a pinned
+commit and signed by GameLink like the pad driver. The build patches one thing: SudoVDA hands out connector slots
+round-robin, which gave every new display another monitor instance (`UID256`, `UID257`, ...) and device ID; the patched
+driver takes the lowest free slot, so the GameLink display is always the same monitor. Why SudoVDA rather than Vibeshine's libvirtualdisplay: a small,
+stable IOCTL protocol, crash safety built into the driver (below), HDR on Windows 11 24H2 and later (g1 runs 25H2), and no
+third-party certificate to trust.
+
+How it works:
+
+- **Mode:** the client's size (clamped to 640x480 to 7680x4320) and frame rate. A client that sends no size gets
+  1920x1080 at 60 Hz. A reconnect at the same mode keeps the display; another mode recreates it.
+- **Display policy:** the existing `dd_*` options apply to the virtual display: the host points `output_name` at it
+  (and back to the configured value afterwards), so `dd_configuration_option = ensure_only_display` makes it the only
+  display while streaming and `dd_hdr_option` turns HDR on when the client asks for HDR. Resolution and refresh rate
+  follow `dd_resolution_option` and `dd_refresh_rate_option` as before (both `automatic` by default). With
+  `dd_configuration_option = disabled`, Windows simply extends the desktop onto the new display.
+- **Removal:** on the last disconnect the host reverts the display layout as usual (`dd_config_revert_on_disconnect`,
+  or when the app quits) and removes the virtual display once the revert has finished, so Windows goes back to the
+  layout it had. If the revert has not finished `dd_config_revert_delay` plus 15 s later, the display is removed anyway
+  and Windows falls back to the physical monitor. With revert on disconnect off and the app still running, the display
+  stays until the app quits, as the layout does.
+- **Crash safety:** SudoVDA removes every display it created when nobody has talked to it for 3 s (its watchdog,
+  `HKLM\SOFTWARE\SudoMaker\SudoVDA\watchdog`), and the host pings it every second while a display exists. A crashed or
+  killed host therefore loses the display within seconds and Windows brings the physical monitor back. The host
+  also keeps `config\gamelink_vdisplay.state` while a display exists; at the next start it removes a display that is
+  still there, after upstream's startup revert of the display layout.
+- **Sleep:** with `gamelink_sleep_on_disconnect` the display is removed before the host sleeps (removal takes about
+  `dd_config_revert_delay` after the disconnect, the sleep delay is longer). If the host sleeps mid-stream and the display
+  is gone on wake, it is the same as a crash.
+- **Fallback:** if the driver is missing or creating the display fails, the host logs it and streams the configured
+  `output_name` instead, so the MTT display keeps working while both are installed.
+- `GameLinkFeatures` in `/serverinfo` lists `virtual_display` while the option is on.
+
+The display shows up as monitor "GameLink" (`Root\SudoMaker\SudoVDA` adapter) with the same monitor ID every time, so
+Windows and the display layer recognise it across sessions. SudoVDA renders on the GPU with the most video memory
+(the RTX 5060 on g1, not the AMD iGPU); its `gpuName` registry value overrides that.
+
+### Install, check and remove the driver
+
+Needs the same Visual Studio 2022 Build Tools and WDK 10.0.26100 as the pad driver. From an elevated PowerShell on g1,
+in the checkout:
+
+```powershell
+gamelink\vdd\install-vdd.ps1        # builds if needed, lists what it changes, asks, then installs
+```
+
+That one step trusts the self-signed certificate `CN=GameLink Display Driver` (code signing only, private key not
+exportable, created on first build in the building user's `CurrentUser\My`) in `LocalMachine\Root` and
+`TrustedPublisher`, adds the package to the driver store and creates the driver's root device. The driver runs in user
+mode, so test-signing mode is not needed. `gamelink\vdd\build-vdd.ps1` builds without installing (output in
+`build\gamelinkvdd\` and `build\gamelinkvddctl.exe`); run it and `install-vdd.ps1` again to update. An update
+usually needs a reboot before Windows loads the new driver (the script says so); the old one keeps working until then.
+
+Then add `gamelink_virtual_display = enabled` to `gamelink.conf` and restart `GameLinkService`. `output_name` can stay
+as it is: it is only used when the virtual display cannot be created.
+
+`build\gamelinkvddctl.exe` (elevated, not while streaming) checks the driver without a stream: `status` prints the
+protocol version and watchdog, `add 3840 2160 120 30` adds the GameLink display at that mode for 30 s, and `remove`
+removes it.
+
+Remove the driver, its device and certificate with:
+
+```powershell
+gamelink\vdd\uninstall-vdd.ps1      # elevated; set gamelink_virtual_display = disabled first
+```
+
+### Going back to the MTT driver
+
+While the MTT driver is still installed, set `gamelink_virtual_display = disabled` (or remove the line) and restart
+`GameLinkService`: the host streams `output_name` (the MTT display) again, nothing else changes. Uninstall SudoVDA with
+`uninstall-vdd.ps1` if wanted.
+
+Once the virtual display has been checked on a live stream, MTT can be removed (elevated): `pnputil /remove-device
+ROOT\DISPLAY\0000` and `pnputil /delete-driver oem50.inf /uninstall` (check the names first with
+`pnputil /enum-devices /class Display` and `pnputil /enum-drivers`; `C:\VirtualDisplayDriver` holds its settings). To go
+back to it after that, reinstall it with its own installer (Virtual Display Driver by VirtualDrivers/MikeTheTech),
+set `output_name` to its display's device ID (the host logs the available devices at startup) and disable the GameLink
+virtual display.
 
 ## Running GameLink on g1
 

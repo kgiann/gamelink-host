@@ -5,6 +5,18 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### GameLink virtual display at the client's mode (Windows)
+- The streamed display was MTT's separately installed Virtual Display Driver, whose modes come from a fixed list, so
+  the host could not offer the client's exact mode and the display was not part of GameLink.
+- With `gamelink_virtual_display = enabled` the host creates a SudoVDA display at the client's requested size and
+  frame rate before the display layout is applied for the first client, points `output_name` at it so the existing
+  `dd_*` policy and HDR handling apply to it, and removes it once the layout has been reverted after the last client
+  (or after a deadline). The driver's watchdog and a state file make it crash-safe. Code in
+  `src/gamelink/virtual_display.*` and `src/platform/windows/gamelink_vdisplay*.*`, hooks in `src/display_device.cpp`;
+  SudoVDA is built from a pinned commit and signed by `gamelink/vdd/build-vdd.ps1`, installed in one step by
+  `gamelink/vdd/install-vdd.ps1`.
+- Unit tests for the option, mode choice, create/remove state machine and the display-device hooks.
+
 ### Start menu and flyouts closed when a stream starts
 - A Start menu left open before g1 slept still covered Big Picture after waking and reconnecting, although Big Picture
   was the foreground window.
