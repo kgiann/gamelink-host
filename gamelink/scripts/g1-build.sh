@@ -13,10 +13,9 @@ for arg in "$@"; do
   esac
 done
 
+# The Mac pushes commits straight into this repo (remote "g1"), so just switch to the pushed branch.
 if [ -n "$branch" ]; then
-  git fetch -q origin
-  git checkout -q "$branch"
-  git pull -q --ff-only origin "$branch"
+  git checkout -q -f "$branch"
 fi
 git submodule update --init --recursive --depth 1 -q
 
