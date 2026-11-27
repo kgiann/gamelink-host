@@ -14,5 +14,7 @@ cd "$(dirname "$0")/../.."
 branch="$(git branch --show-current)"
 git push -q --force g1 "HEAD:refs/heads/$branch"
 
+# Switch g1's checkout first: the build scripts themselves come from the pushed branch.
+ssh -o BatchMode=yes "$HOST" "C:\\msys64\\usr\\bin\\git.exe -C $REMOTE_REPO checkout -q -f $branch"
 ssh -o BatchMode=yes -o ServerAliveInterval=30 "$HOST" \
-  "powershell -NoProfile -ExecutionPolicy Bypass -File $REMOTE_REPO\\gamelink\\scripts\\g1-build.ps1 $branch $*"
+  "powershell -NoProfile -ExecutionPolicy Bypass -File $REMOTE_REPO\\gamelink\\scripts\\g1-build.ps1 $*"
