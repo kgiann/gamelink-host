@@ -5,8 +5,8 @@ cmake_minimum_required(VERSION 3.24)
 # libvirtualhid requires 3.24
 # todo - set this conditionally
 
-project(Sunshine VERSION 0.0.0
-        DESCRIPTION "Self-hosted game stream host for Moonlight"
+project(GameLink VERSION 0.0.0
+        DESCRIPTION "GameLink game stream host, a fork of Sunshine"
         HOMEPAGE_URL "https://sunshine.lizardbyte.dev")
 
 # Minimum separately installed Virtual HID Broker version supported by this build.
@@ -31,7 +31,7 @@ endif()
 
 set(PROJECT_LICENSE "GPL-3.0-only")
 
-set(PROJECT_FQDN "dev.lizardbyte.app.Sunshine")
+set(PROJECT_FQDN "app.gamelink.host")
 
 set(PROJECT_BRIEF_DESCRIPTION "GameStream host for Moonlight")  # must be <= 35 characters
 
@@ -94,3 +94,6 @@ include(${CMAKE_MODULE_PATH}/targets/common.cmake)
 
 # packaging
 include(${CMAKE_MODULE_PATH}/packaging/common.cmake)
+
+# GameLink: executable, service and file names
+include(${CMAKE_CURRENT_SOURCE_DIR}/gamelink/cmake/branding.cmake)

@@ -5,6 +5,13 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Host renamed to GameLink
+- The fork still presented itself as Sunshine.
+- `project(GameLink)`, so logs, tray and version strings say GameLink; on Windows the host builds as `gamelink.exe` and
+  the service as `gamelinksvc.exe` registered as `GameLinkService` (`gamelink/cmake/branding.cmake`, overridable names
+  in `tools/sunshinesvc.cpp`). Config files are `gamelink.conf`, `gamelink.log`, `gamelink_state.json`. The English web
+  UI says GameLink.
+
 ### Native stream shell (Windows)
 - The taskbar, cursor and Steam focus were handled by prep-cmd scripts on g1, which were not crash-safe; there was no
   sleep on disconnect and no way for the client to tell a GameLink host.

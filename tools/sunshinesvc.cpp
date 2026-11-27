@@ -22,7 +22,26 @@ SERVICE_STATUS service_status;
 HANDLE stop_event;
 HANDLE session_change_event;
 
-constexpr auto SERVICE_NAME = "SunshineService";
+#ifndef SERVICE_NAME_VALUE
+  /**
+   * @brief Windows service name; GameLink builds override it.
+   */
+  #define SERVICE_NAME_VALUE "SunshineService"
+#endif
+#ifndef HOST_EXE_VALUE
+  /**
+   * @brief Host executable started in the console session; GameLink builds override it.
+   */
+  #define HOST_EXE_VALUE L"Sunshine.exe"
+#endif
+#ifndef SERVICE_LOG_VALUE
+  /**
+   * @brief Service log file name in the Temp folder; GameLink builds override it.
+   */
+  #define SERVICE_LOG_VALUE L"sunshine.log"
+#endif
+
+constexpr auto SERVICE_NAME = SERVICE_NAME_VALUE;
 
 /**
  * @brief Handle service control and console-session events from the Windows service manager.
@@ -133,7 +152,7 @@ HANDLE OpenLogFileHandle() {
 
   // Create sunshine.log in the Temp folder (usually %SYSTEMROOT%\Temp)
   GetTempPathW(log_file_name.size(), log_file_name.data());
-  wcscat_s(log_file_name.data(), log_file_name.size(), L"sunshine.log");
+  wcscat_s(log_file_name.data(), log_file_name.size(), SERVICE_LOG_VALUE);
 
   // Preserve previous service output before opening the current log.
   logging::rotate_log_file(log_file_name.data());
@@ -295,7 +314,7 @@ VOID WINAPI ServiceMain(DWORD, LPTSTR *) {
     UpdateProcThreadAttribute(startup_info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof(job_handle), nullptr, nullptr);
 
     PROCESS_INFORMATION process_info;
-    if (!CreateProcessAsUserW(console_token, L"Sunshine.exe", nullptr, nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, (LPSTARTUPINFOW) &startup_info, &process_info)) {
+    if (!CreateProcessAsUserW(console_token, HOST_EXE_VALUE, nullptr, nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, (LPSTARTUPINFOW) &startup_info, &process_info)) {
       CloseHandle(console_token);
       CloseHandle(job_handle);
       continue;

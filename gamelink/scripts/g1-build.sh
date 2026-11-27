@@ -33,7 +33,7 @@ if [ "$tests" = 1 ] && ! grep -q '^BUILD_TESTS:BOOL=ON' build/CMakeCache.txt; th
   cmake -B build -DBUILD_TESTS=ON
 fi
 ninja -C build
-echo "built $(git rev-parse --short HEAD) on $(git branch --show-current): build/sunshine.exe"
+echo "built $(git rev-parse --short HEAD) on $(git branch --show-current): build/gamelink.exe, build/tools/gamelinksvc.exe"
 
 if [ "$tests" = 1 ]; then
   cd build/tests
