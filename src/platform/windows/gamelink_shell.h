@@ -77,6 +77,50 @@ namespace gamelink::shell::windows {
   bool is_shell_class(std::wstring_view class_name);
 
   /**
+   * @brief Whether a window class can belong to a shell overlay; a cheap filter before is_shell_overlay().
+   *
+   * @param class_name Window class name.
+   * @return `true` for `Windows.UI.Core.CoreWindow`, `XamlExplorerHostIslandWindow`,
+   *         `TopLevelWindowForOverflowXamlIsland` and popup menus (`#32768`).
+   */
+  bool is_shell_overlay_class(std::wstring_view class_name);
+
+  /**
+   * @brief Whether a window is a shell overlay that covers whatever is in front: the Start menu, Search, the quick
+   *        settings and notification flyouts, Task View or Alt+Tab, the tray overflow, or a taskbar menu.
+   *
+   * Only says what kind of window it is; whether it is open (visible and not cloaked) is up to the caller.
+   *
+   * @param image_path Full path of the process that owns the window.
+   * @param class_name Window class name.
+   * @return `true` for a `Windows.UI.Core.CoreWindow` of `StartMenuExperienceHost.exe`, `SearchHost.exe`,
+   *         `SearchApp.exe`, `ShellExperienceHost.exe` or `ShellHost.exe`, and for the other overlay classes when
+   *         owned by `explorer.exe`.
+   */
+  bool is_shell_overlay(std::wstring_view image_path, std::wstring_view class_name);
+
+  /**
+   * @brief Next step when closing open shell overlays.
+   */
+  enum class dismiss_step_e {
+    done,  ///< No overlay is open.
+    escape,  ///< An overlay is in the foreground: press Escape.
+    leave,  ///< An overlay looks open but is not in front: leave it, since Escape would reach Steam or the game.
+  };
+
+  /**
+   * @brief Decide the next step when closing open shell overlays.
+   *
+   * Escape is only pressed while an overlay is in the foreground, so it never reaches Steam or the game. The Windows
+   * key is never pressed: it reopens Start when the overlay state is misread.
+   *
+   * @param overlay_open Whether an overlay is open.
+   * @param overlay_in_foreground Whether an open overlay is the foreground window.
+   * @return The step to take.
+   */
+  dismiss_step_e next_dismiss_step(bool overlay_open, bool overlay_in_foreground);
+
+  /**
    * @brief What kind of window is in the foreground, as seen by the focus watchdog.
    */
   enum class foreground_e {

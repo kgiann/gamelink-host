@@ -33,7 +33,7 @@ namespace gamelink::shell {
   struct config_t {
     bool hide_cursor = false;  ///< Stop drawing the cursor into the stream while streaming.
     bool hide_taskbar = false;  ///< Hide the Windows taskbars while streaming.
-    bool focus_steam = false;  ///< Bring Steam Big Picture to the foreground when streaming starts.
+    bool focus_steam = false;  ///< Close shell overlays and bring Steam Big Picture to the foreground when streaming starts.
     bool sleep_on_disconnect = false;  ///< Put the host to sleep after the last client disconnects.
     std::chrono::seconds sleep_delay {30};  ///< Grace period before sleeping, cancelled if a client reconnects.
     bool keep_focus = false;  ///< Bring the game or Big Picture back when the desktop ends up in front while streaming.
@@ -121,7 +121,8 @@ namespace gamelink::shell {
     virtual void show_system_cursor(bool after_crash) = 0;
 
     /**
-     * @brief Start bringing Steam Big Picture to the foreground on the streamed display.
+     * @brief Start closing any open Start menu, Search or flyout and bringing Steam Big Picture to the foreground on
+     *        the streamed display.
      */
     virtual void focus_steam() = 0;
 

@@ -7,6 +7,9 @@
 #include "../../../tests_common.h"
 
 #ifdef _WIN32
+  // standard includes
+  #include <string>
+
   // local includes
   #include <src/gamelink/stream_shell.h>
   #include <src/platform/windows/gamelink_shell.h>
@@ -74,6 +77,58 @@ TEST(WindowsGameLinkShellTest, RecognisesDesktopWindowClasses) {
   EXPECT_TRUE(is_shell_class(L"Shell_SecondaryTrayWnd"));
   EXPECT_FALSE(is_shell_class(L"CabinetWClass"));
   EXPECT_FALSE(is_shell_class(L"SDL_app"));
+}
+
+TEST(WindowsGameLinkShellTest, RecognisesShellOverlayWindowClasses) {
+  using gamelink::shell::windows::is_shell_overlay_class;
+  EXPECT_TRUE(is_shell_overlay_class(L"Windows.UI.Core.CoreWindow"));
+  EXPECT_TRUE(is_shell_overlay_class(L"XamlExplorerHostIslandWindow"));
+  EXPECT_TRUE(is_shell_overlay_class(L"TopLevelWindowForOverflowXamlIsland"));
+  EXPECT_TRUE(is_shell_overlay_class(L"#32768"));
+  EXPECT_FALSE(is_shell_overlay_class(L"Shell_TrayWnd"));
+  EXPECT_FALSE(is_shell_overlay_class(L"windows.ui.core.corewindow"));
+  EXPECT_FALSE(is_shell_overlay_class(L""));
+}
+
+TEST(WindowsGameLinkShellTest, RecognisesStartSearchAndFlyoutWindows) {
+  using gamelink::shell::windows::is_shell_overlay;
+  constexpr auto core = L"Windows.UI.Core.CoreWindow"sv;
+  const auto apps = L"C:\\Windows\\SystemApps\\"s;
+  EXPECT_TRUE(is_shell_overlay(apps + L"Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\\StartMenuExperienceHost.exe", core));
+  EXPECT_TRUE(is_shell_overlay(apps + L"MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\SearchHost.exe", core));
+  EXPECT_TRUE(is_shell_overlay(apps + L"Microsoft.Windows.Search_cw5n1h2txyewy\\SearchApp.exe", core));
+  EXPECT_TRUE(is_shell_overlay(apps + L"ShellExperienceHost_cw5n1h2txyewy\\ShellExperienceHost.EXE", core));
+  EXPECT_TRUE(is_shell_overlay(apps + L"MicrosoftWindows.Client.Core_cw5n1h2txyewy\\ShellHost.exe", core));
+  EXPECT_TRUE(is_shell_overlay(L"ShellHost.exe", core));
+
+  // Store apps and other UWP windows share the class but are not overlays.
+  EXPECT_FALSE(is_shell_overlay(L"C:\\Program Files\\WindowsApps\\Calculator\\CalculatorApp.exe", core));
+  EXPECT_FALSE(is_shell_overlay(L"C:\\Windows\\explorer.exe", core));
+  EXPECT_FALSE(is_shell_overlay(L"C:\\Tools\\NotStartMenuExperienceHost.exe", core));
+}
+
+TEST(WindowsGameLinkShellTest, RecognisesExplorerOverlaysOnlyFromExplorer) {
+  using gamelink::shell::windows::is_shell_overlay;
+  const auto explorer = L"C:\\Windows\\explorer.exe"s;
+  EXPECT_TRUE(is_shell_overlay(explorer, L"XamlExplorerHostIslandWindow"));
+  EXPECT_TRUE(is_shell_overlay(explorer, L"TopLevelWindowForOverflowXamlIsland"));
+  EXPECT_TRUE(is_shell_overlay(L"C:\\WINDOWS\\Explorer.EXE", L"#32768"));
+
+  // A game's own popup menu or Steam's windows are left alone.
+  EXPECT_FALSE(is_shell_overlay(L"D:\\Games\\game.exe", L"#32768"));
+  EXPECT_FALSE(is_shell_overlay(L"C:\\Program Files (x86)\\Steam\\steam.exe", L"#32768"));
+  EXPECT_FALSE(is_shell_overlay(explorer, L"Shell_TrayWnd"));
+  EXPECT_FALSE(is_shell_overlay(explorer, L"CabinetWClass"));
+  EXPECT_FALSE(is_shell_overlay(L"", L"#32768"));
+}
+
+TEST(WindowsGameLinkShellTest, OverlayDismissalOnlyPressesEscapeWhileAnOverlayIsInFront) {
+  using enum gamelink::shell::windows::dismiss_step_e;
+  using gamelink::shell::windows::next_dismiss_step;
+
+  EXPECT_EQ(next_dismiss_step(false, false), done);
+  EXPECT_EQ(next_dismiss_step(true, true), escape);
+  EXPECT_EQ(next_dismiss_step(true, false), leave);
 }
 
 TEST(WindowsGameLinkShellTest, FocusWatchdogActsOnlyAfterTheDesktopStaysInFront) {

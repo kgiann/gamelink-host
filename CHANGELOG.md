@@ -5,6 +5,20 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Start menu and flyouts closed when a stream starts
+- A Start menu left open before g1 slept still covered Big Picture after waking and reconnecting, although Big Picture
+  was the foreground window.
+- With `gamelink_focus_steam`, the Windows backend first closes any open Start menu, Search, quick settings or
+  notification flyout, Task View, tray overflow or taskbar menu on every connect: while such a window is in the
+  foreground it presses Escape, as the old prep script did, and never the Windows key, which reopened Start
+  (`src/platform/windows/gamelink_shell.*`). A closed Start window can keep the foreground while hidden (cloaked), and
+  then only the controller's guide button reached Steam; when nothing else can move focus past it, a click on Big
+  Picture's right edge does. With `gamelink_keep_focus`, an overlay in front counts as the desktop, and one left open
+  for 5 s is closed.
+- Unit tests for the overlay classifier and dismissal steps. Checked on g1: an open Start menu closes on connect, and
+  from the desktop session, a click takes the foreground from a cloaked Start window when SetForegroundWindow, an Alt
+  tap and SwitchToThisWindow do not. The click path has not yet run during a stream.
+
 ### GameLink pad: Bluetooth-style Switch Pro pads (Windows)
 - Steam never showed a controller's battery: it draws it only for Bluetooth pads, and every VHF-based virtual pad
   (libvirtualhid, libvirtualgamepad) counts as wired USB. libvirtualhid also needs a paid licence and cannot be patched.

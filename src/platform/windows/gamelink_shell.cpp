@@ -15,13 +15,16 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
+#include <vector>
 
 // platform includes
 #include <Windows.h>
 
-// sddl.h and WtsApi32.h need the declarations from Windows.h first.
+// dwmapi.h, sddl.h and WtsApi32.h need the declarations from Windows.h first.
+#include <dwmapi.h>
 #include <sddl.h>
 #include <WtsApi32.h>
 
@@ -49,6 +52,17 @@ namespace gamelink::shell {
         });
         return result;
       }
+
+      /**
+       * @brief File name part of a path.
+       *
+       * @param path Path with `\\` or `/` separators.
+       * @return Text after the last separator, or the whole path.
+       */
+      std::wstring_view file_name(std::wstring_view path) {
+        const auto separator = path.find_last_of(L"\\/");
+        return separator == std::wstring_view::npos ? path : path.substr(separator + 1);
+      }
     }  // namespace
 
     bool is_taskbar_class(std::wstring_view class_name) {
@@ -72,8 +86,7 @@ namespace gamelink::shell {
 
     bool is_steam_process(std::wstring_view image_path) {
       const auto path = lower(image_path);
-      const auto separator = path.find_last_of(L"\\/");
-      const auto name = separator == std::wstring::npos ? path : path.substr(separator + 1);
+      const auto name = file_name(path);
       return name == L"steam.exe"sv || name == L"steamwebhelper.exe"sv;
     }
 
@@ -88,6 +101,31 @@ namespace gamelink::shell {
 
     bool is_shell_class(std::wstring_view class_name) {
       return class_name == L"Progman"sv || class_name == L"WorkerW"sv || is_taskbar_class(class_name);
+    }
+
+    bool is_shell_overlay_class(std::wstring_view class_name) {
+      return class_name == L"Windows.UI.Core.CoreWindow"sv || class_name == L"XamlExplorerHostIslandWindow"sv ||
+             class_name == L"TopLevelWindowForOverflowXamlIsland"sv || class_name == L"#32768"sv;
+    }
+
+    bool is_shell_overlay(std::wstring_view image_path, std::wstring_view class_name) {
+      if (!is_shell_overlay_class(class_name)) {
+        return false;
+      }
+      const auto path = lower(image_path);
+      const auto name = file_name(path);
+      if (class_name == L"Windows.UI.Core.CoreWindow"sv) {
+        return name == L"startmenuexperiencehost.exe"sv || name == L"searchhost.exe"sv || name == L"searchapp.exe"sv ||
+               name == L"shellexperiencehost.exe"sv || name == L"shellhost.exe"sv;
+      }
+      return name == L"explorer.exe"sv;
+    }
+
+    dismiss_step_e next_dismiss_step(bool overlay_open, bool overlay_in_foreground) {
+      if (!overlay_open) {
+        return dismiss_step_e::done;
+      }
+      return overlay_in_foreground ? dismiss_step_e::escape : dismiss_step_e::leave;
     }
 
     focus_action_e decide_focus(foreground_e foreground, bool game_window_visible, std::chrono::milliseconds desktop_for, std::chrono::milliseconds grace) {
@@ -123,6 +161,16 @@ namespace gamelink::shell {
      * @brief Delay between Steam focus attempts.
      */
     constexpr auto focus_interval = 500ms;
+
+    /**
+     * @brief Most steps taken when closing shell overlays before giving up.
+     */
+    constexpr int overlay_dismiss_steps = 3;
+
+    /**
+     * @brief Time for a shell overlay to react to a key press.
+     */
+    constexpr auto overlay_key_delay = 250ms;
 
     std::atomic<UINT> taskbar_created_message {0};  ///< Registered `TaskbarCreated` message.
 
@@ -429,6 +477,9 @@ namespace gamelink::shell {
         return windows::foreground_e::desktop;
       }
       const auto image = window_image_path(foreground);
+      if (length > 0 && windows::is_shell_overlay(image, {class_name.data(), (size_t) length})) {
+        return windows::foreground_e::desktop;
+      }
       if (windows::is_steam_process(image) || image.ends_with(L"gameoverlayui64.exe") || image.ends_with(L"gameoverlayui.exe")) {
         return windows::foreground_e::steam;
       }
@@ -529,20 +580,32 @@ namespace gamelink::shell {
     }
 
     /**
-     * @brief Bring a window to the foreground despite Windows' foreground lock.
+     * @brief Press and release a key with SendInput().
+     *
+     * @param key Virtual-key code.
+     */
+    void tap_key(WORD key) {
+      std::array<INPUT, 2> input {};
+      input[0].type = INPUT_KEYBOARD;
+      input[0].ki.wVk = key;
+      input[1].type = INPUT_KEYBOARD;
+      input[1].ki.wVk = key;
+      input[1].ki.dwFlags = KEYEVENTF_KEYUP;
+      SendInput((UINT) input.size(), input.data(), sizeof(INPUT));
+    }
+
+    /**
+     * @brief Activate a window despite Windows' foreground lock, without moving it.
      *
      * Tries a plain SetForegroundWindow(), then attaching to the foreground thread's input, then a synthetic Alt tap,
-     * which Windows treats as user input that unlocks foreground changes.
+     * which Windows treats as user input that unlocks foreground changes. When a closed (cloaked) Start window keeps
+     * the foreground, none of these work, so the last resort, only while a cloaked window is in front, is a synthetic
+     * click on the window's right edge, halfway down, where the cursor is parked while streaming anyway.
      *
      * @param hwnd Window to activate.
      * @return `true` if the window is in the foreground.
      */
-    bool bring_to_front(HWND hwnd) {
-      if (IsIconic(hwnd)) {
-        ShowWindow(hwnd, SW_RESTORE);
-      }
-      move_to_streamed_monitor(hwnd);
-
+    bool force_foreground(HWND hwnd) {
       if (GetForegroundWindow() == hwnd) {
         return true;
       }
@@ -563,15 +626,112 @@ namespace gamelink::shell {
         return true;
       }
 
-      std::array<INPUT, 2> alt {};
-      alt[0].type = INPUT_KEYBOARD;
-      alt[0].ki.wVk = VK_MENU;
-      alt[1].type = INPUT_KEYBOARD;
-      alt[1].ki.wVk = VK_MENU;
-      alt[1].ki.dwFlags = KEYEVENTF_KEYUP;
-      SendInput((UINT) alt.size(), alt.data(), sizeof(INPUT));
+      tap_key(VK_MENU);
       SetForegroundWindow(hwnd);
+      if (GetForegroundWindow() == hwnd) {
+        return true;
+      }
+
+      // Only click past a hidden window, so a click never lands in a game that just would not come forward.
+      DWORD cloaked = 0;
+      HWND blocker = GetForegroundWindow();
+      if (!blocker || FAILED(DwmGetWindowAttribute(blocker, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) || !cloaked) {
+        return false;
+      }
+      RECT r {};
+      if (!GetWindowRect(hwnd, &r) || r.right <= r.left || r.bottom <= r.top) {
+        return false;
+      }
+      BOOST_LOG(info) << "GameLink: a hidden window keeps the foreground, clicking "sv << describe_window(hwnd);
+      SetCursorPos(r.right - 2, r.top + (r.bottom - r.top) / 2);
+      std::array<INPUT, 2> click {};
+      click[0].type = INPUT_MOUSE;
+      click[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+      click[1].type = INPUT_MOUSE;
+      click[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+      SendInput((UINT) click.size(), click.data(), sizeof(INPUT));
+      for (int i = 0; i < 10 && GetForegroundWindow() != hwnd; ++i) {
+        std::this_thread::sleep_for(20ms);
+      }
       return GetForegroundWindow() == hwnd;
+    }
+
+    /**
+     * @brief Restore a window, move it onto the streamed monitor and bring it to the foreground.
+     *
+     * @param hwnd Window to activate.
+     * @return `true` if the window is in the foreground.
+     */
+    bool bring_to_front(HWND hwnd) {
+      if (IsIconic(hwnd)) {
+        ShowWindow(hwnd, SW_RESTORE);
+      }
+      move_to_streamed_monitor(hwnd);
+      return force_foreground(hwnd);
+    }
+
+    /**
+     * @brief Find the open shell overlay: the foreground window when it is a Start, Search, flyout, Task View or
+     *        taskbar menu window.
+     *
+     * Only the foreground window counts, and only while it is not cloaked: an open overlay always takes the
+     * foreground, while a closed Start window stays around cloaked and can even keep the foreground (Escape does
+     * nothing to it; `force_foreground` clicks past it).
+     *
+     * @param ignored Windows to leave out, such as ones that would not close earlier.
+     * @return The open overlay, or an empty list.
+     */
+    std::vector<HWND> find_shell_overlays(const std::set<HWND> &ignored = {}) {
+      HWND foreground = GetForegroundWindow();
+      if (!foreground || ignored.contains(foreground)) {
+        return {};
+      }
+      std::array<wchar_t, 64> class_name {};
+      const int length = GetClassNameW(foreground, class_name.data(), (int) class_name.size());
+      if (length <= 0 || !windows::is_shell_overlay(window_image_path(foreground), {class_name.data(), (size_t) length})) {
+        return {};
+      }
+      DWORD cloaked = 0;
+      if (SUCCEEDED(DwmGetWindowAttribute(foreground, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) {
+        return {};
+      }
+      return {foreground};
+    }
+
+    /**
+     * @brief Close the open Start menu, Search, flyouts, Task View and taskbar menus, so they do not cover Steam or
+     *        the game.
+     *
+     * Presses Escape while an overlay is in the foreground, as the old prep script did. Never presses the Windows key.
+     *
+     * @param ignored Overlays to leave alone.
+     * @return `true` if no overlay is left in front.
+     */
+    bool dismiss_shell_overlays(const std::set<HWND> &ignored = {}) {
+      for (int step = 0; step < overlay_dismiss_steps; ++step) {
+        const auto open = find_shell_overlays(ignored);
+        if (step == 0 && !open.empty()) {
+          BOOST_LOG(info) << "GameLink: closing shell overlay "sv << describe_window(open.front());
+        }
+        switch (windows::next_dismiss_step(!open.empty(), !open.empty() && GetForegroundWindow() == open.front())) {
+          case windows::dismiss_step_e::done:
+            if (step > 0) {
+              BOOST_LOG(info) << "GameLink: shell overlay closed"sv;
+            }
+            return true;
+          case windows::dismiss_step_e::leave:
+            return true;
+          case windows::dismiss_step_e::escape:
+            tap_key(VK_ESCAPE);
+            std::this_thread::sleep_for(overlay_key_delay);
+            break;
+        }
+      }
+      const auto left = find_shell_overlays(ignored);
+      if (!left.empty()) {
+        BOOST_LOG(warning) << "GameLink: could not close shell overlay "sv << describe_window(left.front());
+      }
+      return left.empty();
     }
 
     /**
@@ -880,13 +1040,15 @@ namespace gamelink::shell {
       /**
        * @brief Body of the Steam focus thread.
        *
-       * Unless a game is already fullscreen in the foreground: parks the cursor on the streamed display, restarts
-       * Big Picture there, and retries focusing it until it succeeds or times out.
+       * Closes any open Start menu, Search or flyout first, as one left open before sleep covers everything after a
+       * wake. Then, unless a game is already running: parks the cursor on the streamed display, restarts Big Picture
+       * there, and retries focusing it until it succeeds or times out.
        */
       void focus_main() {
         if (!attach_to_default_desktop()) {
           return;
         }
+        dismiss_shell_overlays();
         if (game_in_foreground() || steam_game_running()) {
           BOOST_LOG(info) << "GameLink: a game is running, leaving Steam alone"sv;
           return;
@@ -906,6 +1068,13 @@ namespace gamelink::shell {
           const bool focused = window && bring_to_front(window);
           lock.lock();
           if (focused) {
+            // An overlay that opened meanwhile would still cover Big Picture, even though it is the foreground window.
+            if (!find_shell_overlays().empty()) {
+              lock.unlock();
+              dismiss_shell_overlays();
+              bring_to_front(window);
+              lock.lock();
+            }
             BOOST_LOG(info) << "GameLink: Steam Big Picture is in the foreground"sv;
             return;
           }
@@ -923,7 +1092,9 @@ namespace gamelink::shell {
        *
        * Remembers the last game window that was in front, and when the desktop has been in front for
        * watchdog_grace brings that window back, or Big Picture if the game window is gone or hidden (a game stuck
-       * while quitting, for example).
+       * while quitting, for example). An open Start menu, Search or flyout counts as the desktop, and one that stays
+       * open for watchdog_grace is closed, even when it covers a game that is still the foreground window. Overlays
+       * that do not close are left alone afterwards.
        */
       void watchdog_main() {
         if (!attach_to_default_desktop()) {
@@ -933,6 +1104,9 @@ namespace gamelink::shell {
         HWND last_foreground = nullptr;
         auto desktop_since = std::chrono::steady_clock::now();
         bool desktop_in_front = false;
+        std::set<HWND> stubborn_overlays;
+        auto overlay_since = std::chrono::steady_clock::now();
+        bool overlay_open = false;
 
         std::unique_lock lock {watchdog_mutex_};
         while (!watchdog_cv_.wait_for(lock, watchdog_interval, [this]() {
@@ -946,6 +1120,23 @@ namespace gamelink::shell {
             // Log every foreground change while streaming: it is the only view into the console session.
             BOOST_LOG(info) << "GameLink: foreground: "sv << describe_window(foreground);
             last_foreground = foreground;
+          }
+          std::erase_if(stubborn_overlays, [](HWND overlay) {
+            return !IsWindow(overlay);
+          });
+          if (find_shell_overlays(stubborn_overlays).empty()) {
+            overlay_open = false;
+          } else if (!overlay_open) {
+            overlay_open = true;
+            overlay_since = now;
+          } else if (now - overlay_since >= watchdog_grace) {
+            BOOST_LOG(info) << "GameLink: a shell overlay stayed open while streaming, closing it"sv;
+            if (!dismiss_shell_overlays(stubborn_overlays)) {
+              for (HWND overlay : find_shell_overlays(stubborn_overlays)) {
+                stubborn_overlays.insert(overlay);
+              }
+            }
+            overlay_open = false;
           }
           if (kind == windows::foreground_e::game) {
             game_window = foreground;

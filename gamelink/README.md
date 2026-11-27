@@ -64,8 +64,8 @@ connects and are undone when the last one disconnects.
 |--------------------------------|------------|--------------------------------------------------------------------------------------------|
 | `gamelink_hide_cursor`         | `disabled` | Keep the cursor out of the stream; on Windows also blank the system cursors.                |
 | `gamelink_hide_taskbar`        | `disabled` | Hide `Shell_TrayWnd` and every `Shell_SecondaryTrayWnd`, and keep them hidden. Windows.     |
-| `gamelink_focus_steam`         | `disabled` | Park the cursor and reopen Big Picture in front on the streamed display.                    |
-| `gamelink_keep_focus`          | `disabled` | Bring the game or Big Picture back when the desktop stays in front while streaming.         |
+| `gamelink_focus_steam`         | `disabled` | Close Start or flyouts, park the cursor, reopen Big Picture on the streamed display.         |
+| `gamelink_keep_focus`          | `disabled` | Bring the game or Big Picture back, or close Start or a flyout, after 5 s in front.         |
 | `gamelink_sleep_on_disconnect` | `disabled` | Sleep the host after the last client disconnects, unless one reconnects first. Windows.     |
 | `gamelink_sleep_delay`         | `30`       | Seconds (0 to 3600) to wait before that sleep.                                             |
 
