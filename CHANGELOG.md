@@ -5,6 +5,21 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### GameLink pads for every controller type: Switch Pro, DualSense and Xbox
+- Every client controller became a Switch Pro pad, whatever it was, and `gamepad = auto` had no effect with
+  `gamepad_driver = gamelink`. Other types needed libvirtualhid or ViGEm, which Steam sees as wired, so no battery.
+- The GameLink pad driver now presents three Bluetooth controllers, picked by device node: `0000`-`0003` Switch Pro,
+  `0004`-`0007` DualSense (054C:0CE6), `0008`-`0011` Xbox Wireless Controller (045E:0B13). Each kind is a
+  `gamelink::pad::device_t` in `src/gamelink/pad/` (`switch_pro.*`, `dualsense.*`, `xbox.*`) behind the shared
+  0xA0/0xA1/0xA2 host channel in `pad.*`; the DualSense and Xbox layouts follow SDL's HIDAPI drivers.
+  `gamepad = auto` picks the kind from the client's controller type (Nintendo -> Switch Pro, PlayStation and unknown
+  -> DualSense, Xbox -> Xbox), a fixed value forces one kind, and a full kind falls back to another GameLink kind
+  before libvirtualhid or ViGEm. `install-driver.ps1` now creates twelve nodes.
+- Unit tests for both new protocols (CRC-sealed DualSense reports, feature replies, battery, rumble; Xbox state,
+  battery, rumble) and for kind selection; 127 GameLink tests pass on g1 and the driver package builds. Not yet
+  checked with a live stream: whether Steam shows the DualSense battery, and whether it takes the Xbox pad at all
+  (SDL 3.4+ leaves Windows HID Xbox pads to XInput, which needs xinputhid).
+
 ### GameLink pads turned off when a client leaves
 - Pads of a disconnected client stayed in Steam (battery still shown, also seen from another client), and Windows kept
   showing "controller disconnected": Steam's web helper keeps Switch pads open and vetoes every disable (Kernel-PnP
