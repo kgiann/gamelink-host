@@ -99,7 +99,7 @@ Details:
   resume request during the grace period cancels it, before its stream starts; the log says `GameLink: sleep cancelled`.
 - **Client detection:** `/serverinfo` always has `<GameLinkVersion>1</GameLinkVersion>` and
   `<GameLinkFeatures>` with the enabled features, for example `cursor,taskbar,steam_focus,keep_focus,sleep` (empty if none;
-  `virtual_display` is added when the GameLink virtual display is on).
+  `virtual_display` is added when the GameLink virtual display is on, `actions` when the host actions API is).
 
 These replace `C:\Scripts\SteamPrepare.ps1`, `SteamReset.ps1`, `HideTaskbar.ps1`, `HideSystemCursor.ps1` and
 `FocusSteam.ps1` on g1. The g1 config for GameLink is:
@@ -308,6 +308,85 @@ ROOT\DISPLAY\0000` and `pnputil /delete-driver oem50.inf /uninstall` (check the 
 back to it after that, reinstall it with its own installer (Virtual Display Driver by VirtualDrivers/MikeTheTech),
 set `output_name` to its display's device ID (the host logs the available devices at startup) and disable the GameLink
 virtual display.
+
+## Host actions API
+
+`gamelink_actions = enabled` lets paired clients ask the host to **sleep, cancel a pending sleep, force-quit the game,
+bring Big Picture back, close the window in front, and report status**, each allowed per client. Off by default and
+conf-only. Code: `src/gamelink/actions.*` (options, permissions, request handling, quit state machine) and
+`src/platform/windows/gamelink_actions.cpp` (processes, windows, Steam); the routes are in `src/nvhttp.cpp`. Windows only.
+
+| Option                  | Default    | Effect                                                                         |
+|-------------------------|------------|--------------------------------------------------------------------------------|
+| `gamelink_actions`      | `disabled` | Serve the endpoints below and advertise them.                                  |
+| `gamelink_quit_timeout` | `10`       | Seconds (1 to 300) `quit_game` waits for the game to close before killing it.  |
+
+### Permissions
+
+Per-client permissions live in `config\gamelink_permissions.json` next to `gamelink.conf`. The host re-reads it when it
+changes, so edits need no restart. A client is matched by its UUID (from `gamelink_state.json`) or else by its name
+(as in the web UI's client list); clients not listed get `default`. `all` means every permission. A missing or invalid
+file allows nothing; unknown names are logged and ignored.
+
+```json
+{
+  "clients": {
+    "GameLink - Apple TV": ["all"],
+    "iPhone - GameLink": ["status", "sleep", "cancel_sleep", "focus_steam"]
+  },
+  "default": []
+}
+```
+
+| Permission     | Allows                                                                                                |
+|----------------|-------------------------------------------------------------------------------------------------------|
+| `status`       | `/gamelink/status`                                                                                     |
+| `sleep`        | Sleep the host in 3 s. A cancel, or any client's launch or resume, cancels it. Also during a stream.   |
+| `cancel_sleep` | Cancel a pending sleep: the disconnect grace period or a requested one.                               |
+| `quit_game`    | Force-quit the game (below), then bring Big Picture to the front.                                     |
+| `focus_steam`  | Bring Big Picture to the front, or ask Steam to open it. Never closes it.                             |
+| `close_window` | Close the window in front as Alt+F4 does (`WM_SYSCOMMAND`/`SC_CLOSE`), unless it is Steam's or the desktop's. |
+
+### Endpoints
+
+On the paired-client HTTPS server (port 47984), authenticated by the client certificate like `/launch`. Answers are
+GameStream-style XML: `<root status_code="...">`, with `status_message` on errors (`400` bad or missing `id`, `401`
+unknown client, `403` not allowed, `404` actions off or unknown action, `409` refused in this state, `500` failed,
+`503` not supported on this host).
+
+- `GET /gamelink/status`: `game_running` (Steam's `RunningAppID`, or a fullscreen non-Steam window in front),
+  `steam_app_id`, `game_name`, `foreground` and `foreground_process` (the window in front), `sleep_pending`,
+  `sleep_in` (seconds, while pending), `quit_state` (`idle`, `closing`, `killing`), `quit_result` (`closed`, `killed`,
+  `no_game`, `failed`, empty before the first quit; the last run's while one runs), and `clients` with one `client` per
+  running stream. Steam updates `RunningAppID` a second or two after a game exits, so poll rather than trust one answer.
+- `GET /gamelink/action?id=<permission>`: answers at once with `action` and `result` (`sleep`: `scheduled` plus
+  `sleep_in`; `cancel_sleep`: `cancelled` or `none`; `quit_game`: `started` or `no_game`, or 409 while one runs;
+  `focus_steam`: `done`; `close_window`: `closed`, or 409 when Steam or the desktop is in front).
+
+`/serverinfo` over HTTPS adds `<GameLinkActions>` with the comma-separated permissions of the asking client (empty
+when none or when the API is off), and `GameLinkFeatures` lists `actions`. Over plain HTTP nothing is added, so
+unpaired scanners learn nothing about it.
+
+The requesting client is identified by the certificate its own TLS connection verified with (one hook in the HTTPS
+server's handshake records it by peer address and port), not by upstream's last verified certificate, which can be
+another client's when two connect at once.
+
+### Force-quit
+
+`quit_game` picks the game as every process `steam.exe` started (directly or not) that is not Steam's, every process
+whose executable is in a Steam library (`steamapps\common`, which catches GTA V after its Rockstar launcher broke the
+parent chain), and the owner of a fullscreen non-Steam window in front, each with what it started. It never picks
+Steam's own processes, Explorer and other shell or system processes, the host, or anything outside the console
+session, and follows a parent link only if the parent is older than the child (PIDs get reused). It sends `WM_CLOSE`
+to their visible top-level windows, waits `gamelink_quit_timeout`, looks again for processes the game started
+meanwhile, kills what is left, and brings Big Picture back. The log says `GameLink: quit_game finished: ...`.
+
+### Sleep with a game still open
+
+`gamelink_sleep_on_disconnect` schedules the sleep when the last client disconnects whether or not a game is running;
+nothing in GameLink checks for one. Applications cannot veto `SetSuspendState`; a driver can fail it, and the log then
+says `GameLink: SetSuspendState failed`. With `dd_config_revert_on_disconnect` the layout is reverted first, so the
+game window moves to the physical monitor before the sleep and back on reconnect.
 
 ## Running GameLink on g1
 

@@ -525,16 +525,14 @@ namespace gamelink::shell {
     }
 
     /**
-     * @brief Whether Steam reports a running game for the console user (`RunningAppID` in their Steam registry key).
+     * @brief Registry path of the console user's Steam key under `HKEY_USERS`.
      *
-     * Catches a game that is running but not in the foreground, for example after the host woke from sleep.
-     *
-     * @return `true` if Steam has a game running.
+     * @return Path such as `S-1-5-21-...\\Software\\Valve\\Steam`, or an empty string when nobody is logged on.
      */
-    bool steam_game_running() {
+    std::wstring console_user_steam_key() {
       HANDLE token = nullptr;
       if (!WTSQueryUserToken(WTSGetActiveConsoleSessionId(), &token)) {
-        return false;
+        return {};
       }
       std::array<BYTE, 256> buffer {};
       DWORD size = 0;
@@ -547,14 +545,18 @@ namespace gamelink::shell {
         }
       }
       CloseHandle(token);
-      if (key.empty()) {
-        return false;
-      }
-      DWORD app_id = 0;
-      DWORD value_size = sizeof(app_id);
-      if (RegGetValueW(HKEY_USERS, key.c_str(), L"RunningAppID", RRF_RT_REG_DWORD, nullptr, &app_id, &value_size) != ERROR_SUCCESS) {
-        return false;
-      }
+      return key;
+    }
+
+    /**
+     * @brief Whether Steam reports a running game for the console user (`RunningAppID` in their Steam registry key).
+     *
+     * Catches a game that is running but not in the foreground, for example after the host woke from sleep.
+     *
+     * @return `true` if Steam has a game running.
+     */
+    bool steam_game_running() {
+      const auto app_id = windows::desktop::steam_running_app();
       if (app_id != 0) {
         BOOST_LOG(info) << "GameLink: Steam reports running app "sv << app_id;
       }
@@ -1200,3 +1202,84 @@ namespace gamelink::shell {
     return true;
   }
 }  // namespace gamelink::shell
+
+namespace gamelink::shell::windows::desktop {
+  bool run(const std::function<void()> &function) {
+    bool ran = false;
+    std::thread {[&function, &ran]() {
+      if (attach_to_default_desktop()) {
+        function();
+        ran = true;
+      }
+    }}.join();
+    return ran;
+  }
+
+  foreground_info_t foreground() {
+    foreground_info_t info;
+    HWND window = GetForegroundWindow();
+    info.kind = classify_foreground(window);
+    if (!window) {
+      return info;
+    }
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    info.pid = pid;
+    info.image_path = window_image_path(window);
+    std::array<wchar_t, 256> title {};
+    if (const int length = GetWindowTextW(window, title.data(), (int) title.size()); length > 0) {
+      info.title.assign(title.data(), (size_t) length);
+    }
+    RECT window_rect {};
+    RECT monitor {};
+    info.fullscreen = GetWindowRect(window, &window_rect) && monitor_rect(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), monitor) &&
+                      covers_monitor(to_rect(window_rect), to_rect(monitor));
+    return info;
+  }
+
+  bool show_big_picture() {
+    if (HWND big_picture = find_big_picture()) {
+      return bring_to_front(big_picture);
+    }
+    BOOST_LOG(info) << "GameLink: Big Picture is not open, asking Steam to open it"sv;
+    platf::open_url("steam://open/bigpicture");
+    return true;
+  }
+
+  bool close_foreground_window() {
+    HWND window = GetForegroundWindow();
+    if (!window || classify_foreground(window) != foreground_e::game) {
+      return false;
+    }
+    BOOST_LOG(info) << "GameLink: closing the window in front: "sv << describe_window(window);
+    // What Alt+F4 sends; the application can still ask before closing.
+    return PostMessageW(window, WM_SYSCOMMAND, SC_CLOSE, 0);
+  }
+
+  std::uint32_t steam_running_app() {
+    const auto key = console_user_steam_key();
+    if (key.empty()) {
+      return 0;
+    }
+    DWORD app_id = 0;
+    DWORD size = sizeof(app_id);
+    if (RegGetValueW(HKEY_USERS, key.c_str(), L"RunningAppID", RRF_RT_REG_DWORD, nullptr, &app_id, &size) != ERROR_SUCCESS) {
+      return 0;
+    }
+    return app_id;
+  }
+
+  std::wstring steam_app_name(std::uint32_t app_id) {
+    const auto key = console_user_steam_key();
+    if (key.empty() || app_id == 0) {
+      return {};
+    }
+    const auto app_key = key + L"\\Apps\\" + std::to_wstring(app_id);
+    std::array<wchar_t, 256> name {};
+    DWORD size = (DWORD) (name.size() * sizeof(wchar_t));
+    if (RegGetValueW(HKEY_USERS, app_key.c_str(), L"Name", RRF_RT_REG_SZ, nullptr, name.data(), &size) != ERROR_SUCCESS) {
+      return {};
+    }
+    return {name.data()};
+  }
+}  // namespace gamelink::shell::windows::desktop

@@ -27,6 +27,7 @@
 #include "config.h"
 #include "display_device.h"
 #include "file_handler.h"
+#include "gamelink/actions.h"
 #include "gamelink/stream_shell.h"
 #include "globals.h"
 #include "httpcommon.h"
@@ -62,6 +63,13 @@ namespace nvhttp {
     static std::mutex mutex;
     return mutex;
   }
+
+  /**
+   * @brief GameLink: remember which certificate a TLS connection verified with, for the host actions API.
+   *
+   * @param endpoint Peer address and port of the connection.
+   */
+  void gamelink_peer_verified(const boost::asio::ip::tcp::endpoint &endpoint);
 
   /**
    * @brief HTTPS server backend that adds Sunshine's client-certificate verification.
@@ -115,6 +123,11 @@ namespace nvhttp {
         if (verify && !verify(session->connection->socket->native_handle())) {
           this->write(session, on_verify_failed);
         } else {
+          // GameLink: tie this connection to its verified certificate; the last one verified may be another client's.
+          SimpleWeb::error_code endpoint_error;
+          if (const auto endpoint = session->connection->socket->lowest_layer().remote_endpoint(endpoint_error); verify && !endpoint_error) {
+            gamelink_peer_verified(endpoint);
+          }
           this->read(session);
         }
       } else if (this->on_error) {
@@ -213,6 +226,10 @@ namespace nvhttp {
   // Set by TLS verify callback, read by launch/resume handler (single-threaded HTTPS server)
   std::string last_verified_client_cert;  ///< Last client certificate accepted by the TLS verify callback.  // NOSONAR(cpp:S5421): intentionally mutable global
   std::string last_verified_client_name;  ///< Friendly name of last client certificate accepted by the TLS verify callback. // NOSONAR(cpp:S5421): intentionally mutable global
+
+  void gamelink_peer_verified(const boost::asio::ip::tcp::endpoint &endpoint) {
+    gamelink::actions::peer_verified(gamelink::actions::peer_key(endpoint.address().to_string(), endpoint.port()), last_verified_client_cert);
+  }
 
   /**
    * @brief Case-insensitive map used for HTTP headers and query parameters.
@@ -1251,6 +1268,60 @@ namespace nvhttp {
    * @param response HTTP response object to populate.
    * @param request HTTP request data from the client.
    */
+  /**
+   * @brief GameLink: the paired client that owns a certificate.
+   *
+   * @param cert PEM certificate.
+   * @return Its name and UUID, or empty fields if no paired client has it.
+   */
+  gamelink::actions::client_t gamelink_client_for_cert(const std::string_view cert) {
+    std::lock_guard lock {client_auth_mutex()};
+    for (const auto &named_cert : client_root.named_devices) {
+      if (!cert.empty() && named_cert.cert == cert) {
+        return {named_cert.name, named_cert.uuid};
+      }
+    }
+    return {};
+  }
+
+  /**
+   * @brief GameLink: the paired client that made a request, from the certificate its connection verified with.
+   *
+   * @param request HTTPS request.
+   * @return Its name and UUID, or empty fields if unknown.
+   */
+  gamelink::actions::client_t gamelink_client(const req_https_t &request) {
+    const auto endpoint = request->remote_endpoint();
+    return gamelink_client_for_cert(gamelink::actions::peer_cert(gamelink::actions::peer_key(endpoint.address().to_string(), endpoint.port())));
+  }
+
+  /**
+   * @brief GameLink: answer a host actions request (`/gamelink/status` or `/gamelink/action`).
+   *
+   * @param response HTTP response object to populate.
+   * @param request HTTP request data from the client.
+   */
+  void gamelink_actions_request(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+    const auto client = gamelink_client(request);
+    gamelink::actions::response_t answer;
+    if (client.uuid.empty()) {
+      answer = gamelink::actions::error_response(401, "Unknown client"sv);
+    } else if (request->path == "/gamelink/status"sv) {
+      std::vector<std::string> names;
+      for (const auto &cert : gamelink::actions::stream_clients()) {
+        names.push_back(gamelink_client_for_cert(cert).name);
+      }
+      answer = gamelink::actions::handle_status(client, names);
+    } else {
+      auto args = request->parse_query_string();
+      const auto id = args.find("id"s);
+      answer = gamelink::actions::handle_action(client, id == args.end() ? std::nullopt : std::optional {id->second});
+    }
+    response->write(answer.body);
+    response->close_connection_after_response = true;
+  }
+
   template<class T>
   void serverinfo(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
     print_req<T>(request);
@@ -1315,6 +1386,9 @@ namespace nvhttp {
     tree.put("root.state", current_appid > 0 ? "SUNSHINE_SERVER_BUSY" : "SUNSHINE_SERVER_FREE");
     tree.put("root.GameLinkVersion", gamelink::shell::protocol_version);
     tree.put("root.GameLinkFeatures", gamelink::shell::features());
+    if constexpr (std::is_same_v<SunshineHTTPS, T>) {
+      tree.put("root.GameLinkActions", gamelink::actions::allowed_actions(gamelink_client(request)));
+    }
 
     std::ostringstream data;
 
@@ -1755,6 +1829,8 @@ namespace nvhttp {
       resume(host_audio, resp, req);
     };
     https_server.resource["^/cancel$"]["GET"] = cancel;
+    https_server.resource["^/gamelink/status$"]["GET"] = gamelink_actions_request;
+    https_server.resource["^/gamelink/action$"]["GET"] = gamelink_actions_request;
 
     https_server.config.reuse_address = true;
     https_server.config.address = net::get_bind_address(address_family);

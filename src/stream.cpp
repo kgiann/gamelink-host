@@ -23,6 +23,7 @@
 // local includes
 #include "config.h"
 #include "display_device.h"
+#include "gamelink/actions.h"
 #include "gamelink/stream_shell.h"
 #include "globals.h"
 #include "input.h"
@@ -2321,6 +2322,8 @@ namespace stream {
         input::terminate_gamepads(session.input_session_id);
       }
 
+      gamelink::actions::stream_client_stopped(session.client_cert);
+
       // If this is the last session, invoke the platform callbacks
       if (--running_sessions == 0) {
         bool revert_display_config {config::video.dd.config_revert_on_disconnect};
@@ -2378,6 +2381,8 @@ namespace stream {
       session.videoThread = std::jthread {videoThread, &session};
 
       session.state.store(state_e::RUNNING, std::memory_order_relaxed);
+
+      gamelink::actions::stream_client_started(session.client_cert);
 
       // If this is the first session, invoke the platform callbacks
       if (++running_sessions == 1) {

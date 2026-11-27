@@ -6,6 +6,9 @@
 
 // standard includes
 #include <chrono>
+#include <cstdint>
+#include <functional>
+#include <string>
 #include <string_view>
 
 /**
@@ -152,3 +155,67 @@ namespace gamelink::shell::windows {
    */
   focus_action_e decide_focus(foreground_e foreground, bool game_window_visible, std::chrono::milliseconds desktop_for, std::chrono::milliseconds grace);
 }  // namespace gamelink::shell::windows
+
+/**
+ * @brief Desktop operations of the Windows stream shell that the GameLink host actions reuse.
+ *
+ * Window functions must run inside run(), on a thread attached to the `Default` desktop.
+ */
+namespace gamelink::shell::windows::desktop {
+  /**
+   * @brief The window in front, as the host actions see it.
+   */
+  struct foreground_info_t {
+    std::uint32_t pid = 0;  ///< Owning process, 0 when no window is in front.
+    bool fullscreen = false;  ///< Whether it covers its monitor.
+    foreground_e kind = foreground_e::desktop;  ///< Game, Steam or desktop, as the focus watchdog classifies it.
+    std::wstring title;  ///< Window title.
+    std::wstring image_path;  ///< Executable path of the owning process.
+  };
+
+  /**
+   * @brief Run a function on a helper thread attached to the `Default` desktop and wait for it.
+   *
+   * @param function Function to run. It is not run if the thread cannot reach the desktop.
+   * @return `true` if the function ran.
+   */
+  bool run(const std::function<void()> &function);
+
+  /**
+   * @brief Describe the window in front. Call inside run().
+   *
+   * @return Its description.
+   */
+  foreground_info_t foreground();
+
+  /**
+   * @brief Bring Big Picture to the front on the streamed display, or ask Steam to open it. Call inside run().
+   *
+   * Never closes Big Picture, unlike the stream shell's focus at stream start.
+   *
+   * @return `true` if Big Picture is in front or was asked to open.
+   */
+  bool show_big_picture();
+
+  /**
+   * @brief Close the window in front, as Alt+F4 does, unless it is Steam's or the desktop's. Call inside run().
+   *
+   * @return `true` if a window was asked to close.
+   */
+  bool close_foreground_window();
+
+  /**
+   * @brief Steam app ID the console user's Steam reports as running (`RunningAppID`).
+   *
+   * @return App ID, 0 when none or when it cannot be read.
+   */
+  std::uint32_t steam_running_app();
+
+  /**
+   * @brief Steam's name for an app, from the console user's Steam registry key.
+   *
+   * @param app_id App ID.
+   * @return Name, or an empty string if unknown.
+   */
+  std::wstring steam_app_name(std::uint32_t app_id);
+}  // namespace gamelink::shell::windows::desktop

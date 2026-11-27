@@ -18,6 +18,7 @@
 
 // local includes
 #include <src/config.h>
+#include <src/gamelink/actions.h>
 #include <src/gamelink/stream_shell.h>
 #include <src/globals.h>
 
@@ -268,6 +269,22 @@ TEST(GameLinkShellFeaturesTest, GlobalFeaturesFollowTheActiveConfig) {
   const auto original_options = gamelink::shell::config;
   gamelink::shell::config = {true, false, false, false, 30s};
   EXPECT_EQ(gamelink::shell::features(), "cursor");
+  gamelink::shell::config = original_options;
+}
+
+TEST(GameLinkShellFeaturesTest, GlobalFeaturesListTheActionsApiWhenEnabled) {
+  const auto original_options = gamelink::shell::config;
+  const auto original_actions = gamelink::actions::config;
+  gamelink::shell::config = {true, false, false, false, 30s};
+  gamelink::actions::config.enabled = true;
+#ifdef _WIN32
+  EXPECT_EQ(gamelink::shell::features(), "cursor,actions");
+  gamelink::shell::config = {};
+  EXPECT_EQ(gamelink::shell::features(), "actions");
+#else
+  EXPECT_EQ(gamelink::shell::features(), "cursor");
+#endif
+  gamelink::actions::config = original_actions;
   gamelink::shell::config = original_options;
 }
 
@@ -592,4 +609,59 @@ TEST_F(GameLinkShellTest, GlobalHooksDoNothingBeforeInitAndUseTheControllerAfter
   EXPECT_TRUE(display_cursor);
 
   gamelink::shell::config = original_options;
+}
+
+TEST_F(GameLinkShellTest, RequestedSleepFiresAfterItsDelay) {
+  auto controller = make_controller();
+  controller->request_sleep(0ms);
+  EXPECT_TRUE(wait_for_sleep(5s));
+  EXPECT_EQ(calls_->sleep, 1);
+  EXPECT_FALSE(controller->sleep_remaining());
+}
+
+TEST_F(GameLinkShellTest, RequestedSleepReportsTheTimeLeftAndCanBeCancelled) {
+  auto controller = make_controller();
+  EXPECT_FALSE(controller->sleep_remaining());
+  EXPECT_FALSE(controller->cancel_pending_sleep());
+
+  controller->request_sleep(60s);
+  const auto left = controller->sleep_remaining();
+  ASSERT_TRUE(left);
+  EXPECT_GE(*left, 59s);
+  EXPECT_LE(*left, 60s);
+  EXPECT_TRUE(controller->sleep_pending());
+
+  EXPECT_TRUE(controller->cancel_pending_sleep());
+  EXPECT_FALSE(controller->sleep_remaining());
+  EXPECT_FALSE(controller->cancel_pending_sleep());
+  controller.reset();
+  EXPECT_EQ(calls_->sleep, 0);
+}
+
+TEST_F(GameLinkShellTest, RequestedSleepReplacesTheDisconnectGraceAndIsCancelledByAReconnect) {
+  auto controller = make_controller();
+  controller->stream_stopped({.sleep_on_disconnect = true, .sleep_delay = 600s});
+  controller->request_sleep(60s);
+  const auto left = controller->sleep_remaining();
+  ASSERT_TRUE(left);
+  EXPECT_LE(*left, 60s);
+
+  controller->client_connecting();
+  EXPECT_FALSE(controller->sleep_remaining());
+  controller.reset();
+  EXPECT_EQ(calls_->sleep, 0);
+}
+
+TEST_F(GameLinkShellTest, GlobalSleepRequestsNeedInit) {
+  EXPECT_FALSE(gamelink::shell::request_sleep(60s));
+  EXPECT_FALSE(gamelink::shell::cancel_sleep());
+  EXPECT_FALSE(gamelink::shell::sleep_remaining());
+  {
+    auto guard = gamelink::shell::init(state_file_);
+    EXPECT_TRUE(gamelink::shell::request_sleep(60s));
+    EXPECT_TRUE(gamelink::shell::sleep_remaining());
+    EXPECT_TRUE(gamelink::shell::cancel_sleep());
+    EXPECT_FALSE(gamelink::shell::sleep_remaining());
+  }
+  EXPECT_FALSE(gamelink::shell::sleep_remaining());
 }

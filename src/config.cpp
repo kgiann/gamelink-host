@@ -26,6 +26,7 @@
 #include "config.h"
 #include "entry_handler.h"
 #include "file_handler.h"
+#include "gamelink/actions.h"
 #include "gamelink/stream_shell.h"
 #include "gamelink/virtual_display.h"
 #include "logging.h"
@@ -2014,6 +2015,7 @@ namespace config {
     }
 
     gamelink::shell::apply_config(vars, gamelink::shell::config);
+    gamelink::actions::apply_config(vars, gamelink::actions::config);
     gamelink::vdisplay::apply_config(vars, gamelink::vdisplay::config);
     gamelink::shell::take_bool(vars, "gamelink_pad_swap_face_buttons"sv, input.gamelink_pad_swap_face_buttons);
 

@@ -5,6 +5,19 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Host actions API with per-client permissions (Windows)
+- A client could not sleep the host on demand, cancel a pending sleep, or quit a game that hung on exit (GTA V had to
+  be closed by hand on g1), and nothing controlled which paired client may do what.
+- With `gamelink_actions = enabled`, `/gamelink/status` and `/gamelink/action?id=` on the paired-client HTTPS server
+  offer `sleep`, `cancel_sleep`, `quit_game` (WM_CLOSE to the Steam-started game, kill after `gamelink_quit_timeout`,
+  never Steam), `focus_steam` and `close_window`, each allowed per client in `config\gamelink_permissions.json`;
+  `/serverinfo` over HTTPS lists the asking client's permissions in `GameLinkActions`. Requests are tied to the
+  certificate of their own TLS connection. Code in `src/gamelink/actions.*` and `src/platform/windows/gamelink_actions.cpp`.
+- Unit tests pass on g1. Tried live on g1 with a test client: permissions (re-read on edit, 403), status, sleep,
+  cancel, `focus_steam`, and `quit_game` on Hollow Knight (closed) and GTA V (launcher, Social Club and BattlEye
+  killed after 10 s, Steam kept). Not yet tried: `close_window` on a real pop-up, the stream client list, and
+  sleep on disconnect with a game open.
+
 ### GameLink pads for every controller type: Switch Pro, DualSense and Xbox
 - Every client controller became a Switch Pro pad, whatever it was, and `gamepad = auto` had no effect with
   `gamepad_driver = gamelink`. Other types needed libvirtualhid or ViGEm, which Steam sees as wired, so no battery.

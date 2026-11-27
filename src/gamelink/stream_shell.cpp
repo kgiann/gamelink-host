@@ -12,6 +12,7 @@
 #include <vector>
 
 // local includes
+#include "src/gamelink/actions.h"
 #include "src/gamelink/stream_shell.h"
 #include "src/gamelink/virtual_display.h"
 #include "src/globals.h"
@@ -140,6 +141,9 @@ namespace gamelink::shell {
     auto result = features(config, platform_supported());
     if (vdisplay::config.enabled && platform_supported()) {
       result += result.empty() ? "virtual_display"sv : ",virtual_display"sv;
+    }
+    if (actions::config.enabled && platform_supported()) {
+      result += result.empty() ? "actions"sv : ",actions"sv;
     }
     return result;
   }
@@ -299,6 +303,27 @@ namespace gamelink::shell {
     return sleep_pending_;
   }
 
+  void controller_t::request_sleep(std::chrono::milliseconds delay) {
+    BOOST_LOG(info) << "GameLink: a client asked to sleep, sleeping in "sv << std::chrono::duration_cast<std::chrono::seconds>(delay).count() << "s unless a client reconnects"sv;
+    schedule_sleep(delay);
+  }
+
+  bool controller_t::cancel_pending_sleep() {
+    return cancel_sleep();
+  }
+
+  std::optional<std::chrono::seconds> controller_t::sleep_remaining() {
+    std::lock_guard lock {sleep_mutex_};
+    if (!sleep_pending_) {
+      return std::nullopt;
+    }
+    const auto left = sleep_deadline_ - std::chrono::steady_clock::now();
+    if (left <= std::chrono::steady_clock::duration::zero()) {
+      return 0s;
+    }
+    return std::chrono::ceil<std::chrono::seconds>(left);
+  }
+
   bool controller_t::taskbar_hidden() {
     std::lock_guard lock {state_mutex_};
     return taskbar_hidden_;
@@ -359,6 +384,7 @@ namespace gamelink::shell {
 
     std::lock_guard lock {sleep_mutex_};
     sleep_pending_ = true;
+    sleep_deadline_ = std::chrono::steady_clock::now() + delay;
     sleep_thread_ = std::thread {[this, delay]() {
       std::unique_lock lock {sleep_mutex_};
       if (sleep_cv_.wait_for(lock, delay, [this]() {
@@ -376,7 +402,7 @@ namespace gamelink::shell {
     }};
   }
 
-  void controller_t::cancel_sleep() {
+  bool controller_t::cancel_sleep() {
     bool was_pending;
     {
       std::lock_guard lock {sleep_mutex_};
@@ -390,6 +416,7 @@ namespace gamelink::shell {
     if (was_pending) {
       BOOST_LOG(info) << "GameLink: sleep cancelled"sv;
     }
+    return was_pending;
   }
 
   std::unique_ptr<platf::deinit_t> init(const std::filesystem::path &state_file) {
@@ -418,5 +445,24 @@ namespace gamelink::shell {
     if (auto controller = current()) {
       controller->client_connecting();
     }
+  }
+
+  bool request_sleep(std::chrono::milliseconds delay) {
+    auto controller = current();
+    if (!controller) {
+      return false;
+    }
+    controller->request_sleep(delay);
+    return true;
+  }
+
+  bool cancel_sleep() {
+    auto controller = current();
+    return controller && controller->cancel_pending_sleep();
+  }
+
+  std::optional<std::chrono::seconds> sleep_remaining() {
+    auto controller = current();
+    return controller ? controller->sleep_remaining() : std::nullopt;
   }
 }  // namespace gamelink::shell

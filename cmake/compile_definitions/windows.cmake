@@ -65,6 +65,7 @@ set_target_properties(sunshine_rc_object PROPERTIES
 )
 
 set(PLATFORM_TARGET_FILES
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/gamelink_actions.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/gamelink_shell.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/gamelink_shell.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/gamelink_pad.cpp"

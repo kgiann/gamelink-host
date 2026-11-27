@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -79,7 +80,8 @@ namespace gamelink::shell {
   /**
    * @brief Comma-separated list of the stream shell features enabled in the active configuration on this platform.
    *
-   * Ends with `virtual_display` when the GameLink virtual display is enabled.
+   * Followed by `virtual_display` when the GameLink virtual display is enabled and `actions` when the host actions
+   * API is.
    *
    * @return Feature names for `/serverinfo`.
    */
@@ -251,6 +253,29 @@ namespace gamelink::shell {
     bool sleep_pending();
 
     /**
+     * @brief Put the host to sleep after @p delay, as a client asked; a reconnect or cancel_pending_sleep() cancels it.
+     *
+     * Replaces a sleep that is already pending.
+     *
+     * @param delay Time to wait before sleeping.
+     */
+    void request_sleep(std::chrono::milliseconds delay);
+
+    /**
+     * @brief Cancel a pending sleep, whether it was scheduled by a disconnect or requested.
+     *
+     * @return `true` if a sleep was pending.
+     */
+    bool cancel_pending_sleep();
+
+    /**
+     * @brief Time left before a pending sleep fires.
+     *
+     * @return Whole seconds left, rounded up, or nothing when no sleep is pending.
+     */
+    std::optional<std::chrono::seconds> sleep_remaining();
+
+    /**
      * @brief Whether the taskbar is currently hidden by this controller.
      *
      * @return `true` between a successful hide and the next restore.
@@ -301,8 +326,10 @@ namespace gamelink::shell {
 
     /**
      * @brief Cancel the sleep grace timer and wait for its thread.
+     *
+     * @return `true` if a sleep was pending.
      */
-    void cancel_sleep();
+    bool cancel_sleep();
 
     std::unique_ptr<backend_t> backend_;  ///< Desktop operations.
     std::filesystem::path state_file_;  ///< Taskbar state file.
@@ -317,6 +344,7 @@ namespace gamelink::shell {
     std::mutex sleep_mutex_;  ///< Guards the sleep timer.
     std::condition_variable sleep_cv_;  ///< Wakes the sleep timer when it is cancelled.
     bool sleep_pending_ = false;  ///< Whether the sleep timer is running.
+    std::chrono::steady_clock::time_point sleep_deadline_;  ///< When the pending sleep fires.
     std::thread sleep_thread_;  ///< Sleep timer thread.
   };
 
@@ -342,4 +370,26 @@ namespace gamelink::shell {
    * @brief Notify the process-wide controller that a client asked to launch or resume. Does nothing before init().
    */
   void client_connecting();
+
+  /**
+   * @brief Ask the process-wide controller to put the host to sleep after @p delay.
+   *
+   * @param delay Time to wait before sleeping.
+   * @return `false` before init(), when there is no controller.
+   */
+  bool request_sleep(std::chrono::milliseconds delay);
+
+  /**
+   * @brief Cancel a pending sleep of the process-wide controller.
+   *
+   * @return `true` if a sleep was pending.
+   */
+  bool cancel_sleep();
+
+  /**
+   * @brief Time left before the process-wide controller's pending sleep fires.
+   *
+   * @return Whole seconds left, or nothing when no sleep is pending or before init().
+   */
+  std::optional<std::chrono::seconds> sleep_remaining();
 }  // namespace gamelink::shell
