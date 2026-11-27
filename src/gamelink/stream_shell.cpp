@@ -44,24 +44,6 @@ namespace gamelink::shell {
       return value;
     }
 
-    /**
-     * @brief Parse a boolean configuration value the same way Sunshine does.
-     *
-     * @param vars Parsed configuration entries; the key is erased.
-     * @param name Key to read.
-     * @param destination Updated when the key is present.
-     */
-    void take_bool(::config::config_map_t &vars, std::string_view name, bool &destination) {
-      auto value = take(vars, name);
-      if (value.empty()) {
-        return;
-      }
-      std::ranges::transform(value, value.begin(), [](unsigned char ch) {
-        return (char) std::tolower(ch);
-      });
-      destination = value == "true"sv || value == "yes"sv || value == "enable"sv || value == "enabled"sv || value == "on"sv || value == "1"sv;
-    }
-
     std::mutex global_mutex;  ///< Guards global_controller.
     std::shared_ptr<controller_t> global_controller;  ///< Controller created by init().
 
@@ -92,6 +74,17 @@ namespace gamelink::shell {
       }
     };
   }  // namespace
+
+  void take_bool(::config::config_map_t &vars, std::string_view name, bool &destination) {
+    auto value = take(vars, name);
+    if (value.empty()) {
+      return;
+    }
+    std::ranges::transform(value, value.begin(), [](unsigned char ch) {
+      return (char) std::tolower(ch);
+    });
+    destination = value == "true"sv || value == "yes"sv || value == "enable"sv || value == "enabled"sv || value == "on"sv || value == "1"sv;
+  }
 
   void apply_config(::config::config_map_t &vars, config_t &destination) {
     take_bool(vars, "gamelink_hide_cursor"sv, destination.hide_cursor);

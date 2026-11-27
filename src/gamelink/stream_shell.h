@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 
 // local includes
@@ -42,6 +43,17 @@ namespace gamelink::shell {
    * @brief Active stream shell options.
    */
   extern config_t config;
+
+  /**
+   * @brief Consume one conf-only boolean option, parsed the same way Sunshine does.
+   *
+   * GameLink options are read this way rather than with `bool_f` so they stay out of the web UI.
+   *
+   * @param vars Parsed configuration entries; the key is erased.
+   * @param name Key to read.
+   * @param destination Updated when the key is present.
+   */
+  void take_bool(::config::config_map_t &vars, std::string_view name, bool &destination);
 
   /**
    * @brief Consume the GameLink stream shell options from parsed configuration entries.

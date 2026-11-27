@@ -153,6 +153,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/file_handler.h"
         "${CMAKE_SOURCE_DIR}/src/gamelink/stream_shell.cpp"
         "${CMAKE_SOURCE_DIR}/src/gamelink/stream_shell.h"
+        "${CMAKE_SOURCE_DIR}/src/gamelink/pad/switch_pro.cpp"
+        "${CMAKE_SOURCE_DIR}/src/gamelink/pad/switch_pro.h"
         "${CMAKE_SOURCE_DIR}/src/globals.cpp"
         "${CMAKE_SOURCE_DIR}/src/globals.h"
         "${CMAKE_SOURCE_DIR}/src/logging.cpp"

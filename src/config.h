@@ -43,6 +43,7 @@ namespace config {
   inline constexpr std::string_view GAMEPAD_DRIVER_VIRTUALHID = "virtualhid";  ///< Use Virtual HID Broker for gamepads on Windows or macOS.
   inline constexpr std::string_view GAMEPAD_DRIVER_VIGEMBUS = "vigembus";  ///< Allow only ViGEmBus for Windows gamepads.
   inline constexpr std::string_view GAMEPAD_DRIVER_NONE = "none";  ///< Disable virtual gamepads on Windows and macOS.
+  inline constexpr std::string_view GAMEPAD_DRIVER_GAMELINK = "gamelink";  ///< GameLink: Bluetooth Switch Pro pads from the GameLink pad driver, then the other drivers.
 
   // track modified config options
   inline config_map_t modified_config_settings;  ///< Configuration keys changed during the current parse or UI update.
@@ -323,6 +324,8 @@ namespace config {
 
     bool high_resolution_scrolling;  ///< Enable high-resolution mouse-wheel events.
     bool native_pen_touch;  ///< Enable native pen and touch injection.
+
+    bool gamelink_pad_swap_face_buttons = false;  ///< GameLink pads: swap A/B and X/Y so buttons follow their labels.
   };
 
   namespace flag {

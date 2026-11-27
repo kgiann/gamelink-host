@@ -1906,6 +1906,7 @@ namespace config {
                                                                         GAMEPAD_DRIVER_VIRTUALHID,
                                                                         GAMEPAD_DRIVER_VIGEMBUS,
                                                                         GAMEPAD_DRIVER_NONE,
+                                                                        GAMEPAD_DRIVER_GAMELINK,
                                                                       });
     string_restricted_f(vars, "gamepad"s, input.gamepad, get_supported_gamepad_options());
 #ifdef _WIN32
@@ -2012,6 +2013,7 @@ namespace config {
     }
 
     gamelink::shell::apply_config(vars, gamelink::shell::config);
+    gamelink::shell::take_bool(vars, "gamelink_pad_swap_face_buttons"sv, input.gamelink_pad_swap_face_buttons);
 
     if (sunshine.min_log_level <= 3) {
       for (auto &[var, _] : vars) {

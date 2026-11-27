@@ -236,6 +236,24 @@ TEST_F(ConfigPersistenceTest, ParsesDscpTaggingOption) {
 }
 
 /**
+ * @brief Verify the GameLink pad face-button swap option parses and defaults to off.
+ */
+TEST_F(ConfigPersistenceTest, ParsesGameLinkPadSwapFaceButtons) {
+  const auto apps_file = config_file().parent_path() / "sunshine_test_config_apps.json";
+  ASSERT_EQ(file_handler::write_file(apps_file.string().c_str(), "{}"), 0);
+  config::stream.file_apps = apps_file.string();
+  const bool original = config::input.gamelink_pad_swap_face_buttons;
+
+  config::apply_config_for_test("gamelink_pad_swap_face_buttons = enabled\n");
+  EXPECT_TRUE(config::input.gamelink_pad_swap_face_buttons);
+
+  config::apply_config_for_test("gamelink_pad_swap_face_buttons = disabled\n");
+  EXPECT_FALSE(config::input.gamelink_pad_swap_face_buttons);
+
+  config::input.gamelink_pad_swap_face_buttons = original;
+}
+
+/**
  * @brief Verify mixed-case boolean values update configuration correctly.
  */
 TEST_F(ConfigPersistenceTest, ParsesBooleanOptionsCaseInsensitively) {

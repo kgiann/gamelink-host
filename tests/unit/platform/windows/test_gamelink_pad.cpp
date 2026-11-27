@@ -1,0 +1,487 @@
+/**
+ * @file tests/unit/platform/windows/test_gamelink_pad.cpp
+ * @brief Tests for the GameLink pad backend, with fake slot operations instead of the driver.
+ */
+
+// test includes
+#include "../../../tests_common.h"
+
+#ifdef _WIN32
+  // standard includes
+  #include <array>
+  #include <atomic>
+  #include <chrono>
+  #include <functional>
+  #include <memory>
+  #include <optional>
+  #include <thread>
+  #include <vector>
+
+  // local includes
+  #include "src/platform/windows/gamelink_pad.h"
+  #include "src/platform/windows/gamelink_pad_device.h"
+  #include "src/thread_safe.h"
+
+using namespace std::literals;
+namespace pad = gamelink::pad;
+
+namespace {
+  /**
+   * @brief What the fake slot operations saw and how they behave.
+   */
+  struct fake_world_t {
+    std::array<bool, 4> exists {true, true, true, true};  ///< Node exists per slot.
+    std::array<bool, 4> enabled {};  ///< Node enabled per slot.
+    std::array<bool, 4> open {};  ///< HID handle open per slot.
+    std::array<int, 4> open_attempts_before_success {};  ///< Opens that fail before one succeeds.
+    std::array<int, 4> enable_calls {};  ///< set_enabled(true) calls.
+    std::array<int, 4> disable_calls {};  ///< set_enabled(false) calls.
+    std::array<int, 4> close_calls {};  ///< close() calls.
+    std::array<std::vector<pad::host_state_t>, 4> sent;  ///< States sent per slot.
+    std::array<std::optional<pad::feedback_t>, 4> feedback;  ///< Feedback returned per slot.
+    bool fail_send = false;  ///< Make send_state fail.
+    std::atomic<int> sends {0};  ///< Successful send_state calls, readable from other threads.
+    std::function<void(unsigned)> on_open;  ///< Called inside open(), without the backend lock held.
+  };
+
+  /**
+   * @brief Slot operations backed by a `fake_world_t`.
+   */
+  class fake_ops_t: public pad::slot_ops_t {
+  public:
+    /**
+     * @brief Bind to a world.
+     * @param world The world.
+     */
+    explicit fake_ops_t(std::shared_ptr<fake_world_t> world):
+        world_ {std::move(world)} {
+    }
+
+    bool node_exists(unsigned slot) override {
+      return world_->exists[slot];
+    }
+
+    bool node_enabled(unsigned slot) override {
+      return world_->enabled[slot];
+    }
+
+    bool set_enabled(unsigned slot, bool enabled) override {
+      (enabled ? world_->enable_calls : world_->disable_calls)[slot]++;
+      world_->enabled[slot] = enabled;
+      return true;
+    }
+
+    bool open(unsigned slot) override {
+      if (world_->on_open) {
+        world_->on_open(slot);
+      }
+      if (!world_->enabled[slot] || world_->open_attempts_before_success[slot]-- > 0) {
+        return false;
+      }
+      world_->open[slot] = true;
+      return true;
+    }
+
+    void close(unsigned slot) override {
+      world_->close_calls[slot]++;
+      world_->open[slot] = false;
+    }
+
+    bool send_state(unsigned slot, const pad::host_state_t &state) override {
+      if (world_->fail_send) {
+        return false;
+      }
+      world_->sent[slot].push_back(state);
+      ++world_->sends;
+      return true;
+    }
+
+    std::optional<pad::feedback_t> read_feedback(unsigned slot) override {
+      return world_->feedback[slot];
+    }
+
+  private:
+    std::shared_ptr<fake_world_t> world_;
+  };
+
+  /**
+   * @brief A backend over a fake world, plus a client feedback queue.
+   */
+  struct fixture_t {
+    std::shared_ptr<fake_world_t> world = std::make_shared<fake_world_t>();  ///< The fake world.
+    std::shared_ptr<safe::mail_raw_t> mail = std::make_shared<safe::mail_raw_t>();  ///< Mailbox owning the queues.
+    platf::feedback_queue_t queue = mail->queue<platf::gamepad_feedback_msg_t>("gamelink_pad_test");  ///< Client feedback queue.
+    std::unique_ptr<pad::backend_t> backend;  ///< The backend under test.
+
+    /**
+     * @brief Create the backend without its worker thread.
+     */
+    void start() {
+      backend = std::make_unique<pad::backend_t>(std::make_unique<fake_ops_t>(world), false);
+    }
+
+    /**
+     * @brief Allocate a gamepad.
+     * @param global Global index.
+     * @param client Client-relative index.
+     * @return The backend's result.
+     */
+    int alloc(int global, std::uint8_t client = 0) {
+      return backend->alloc({global, client}, {LI_CTYPE_NINTENDO, 0, 0}, queue);
+    }
+
+    /**
+     * @brief Pop every queued feedback message.
+     * @return The messages.
+     */
+    std::vector<platf::gamepad_feedback_msg_t> messages() {
+      std::vector<platf::gamepad_feedback_msg_t> result;
+      while (queue->peek()) {
+        if (auto message = queue->pop(0ms)) {
+          result.push_back(*message);
+        }
+      }
+      return result;
+    }
+  };
+}  // namespace
+
+/**
+ * @brief Slot instance IDs, REG_MULTI_SZ values and instance ID parsing.
+ */
+TEST(GameLinkPad, DeviceNames) {
+  EXPECT_EQ(pad::win::instance_id(2), L"ROOT\\GAMELINKPAD\\0002");
+  const auto value = pad::win::multi_sz(L"AB");
+  ASSERT_EQ(value.size(), 4u);
+  EXPECT_EQ(value[2], L'\0');
+  EXPECT_EQ(value[3], L'\0');
+  EXPECT_EQ(pad::win::slot_from_instance_id(L"ROOT\\GAMELINKPAD\\0003"), 3u);
+  EXPECT_EQ(pad::win::slot_from_instance_id(L"root\\gamelinkpad\\0001"), 1u);
+  EXPECT_FALSE(pad::win::slot_from_instance_id(L"ROOT\\GAMELINKPAD\\0004"));
+  EXPECT_FALSE(pad::win::slot_from_instance_id(L"ROOT\\GAMELINKPAD\\00A1"));
+  EXPECT_FALSE(pad::win::slot_from_instance_id(L"ROOT\\GAMELINKPAD\\001"));
+  EXPECT_FALSE(pad::win::slot_from_instance_id(L"ROOT\\LIBVIRTUALHID\\0000"));
+}
+
+/**
+ * @brief Without pad nodes the backend reports unavailable and refuses gamepads so others take them.
+ */
+TEST(GameLinkPad, UnavailableWithoutDriver) {
+  fixture_t f;
+  f.world->exists = {false, false, false, false};
+  f.start();
+  EXPECT_FALSE(f.backend->available());
+  EXPECT_EQ(f.alloc(0), -1);
+  EXPECT_FALSE(f.backend->has(0));
+}
+
+/**
+ * @brief Pads left enabled by a previous run are disabled at start.
+ */
+TEST(GameLinkPad, DisablesLeftoverPads) {
+  fixture_t f;
+  f.world->enabled = {true, false, true, false};
+  f.world->exists[3] = false;
+  f.start();
+  EXPECT_TRUE(f.backend->available());
+  EXPECT_EQ(f.world->disable_calls[0], 1);
+  EXPECT_EQ(f.world->disable_calls[1], 0);
+  EXPECT_EQ(f.world->disable_calls[2], 1);
+  EXPECT_FALSE(f.world->enabled[0]);
+}
+
+/**
+ * @brief Allocation asks the client for motion, then the worker enables, opens and sends the latest state.
+ */
+TEST(GameLinkPad, AllocEnablesOpensAndSendsLatestState) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(5, 2), 0);
+  EXPECT_TRUE(f.backend->has(5));
+  EXPECT_EQ(f.backend->slot_of(5), 0u);
+
+  const auto requests = f.messages();
+  ASSERT_EQ(requests.size(), 2u);
+  for (const auto &message : requests) {
+    EXPECT_EQ(message.type, platf::gamepad_feedback_e::set_motion_event_state);
+    EXPECT_EQ(message.id, 2);
+  }
+
+  // Input before the pad is open is kept and sent once it opens.
+  f.backend->update(5, {pad::button_a, 0, 255, 100, -100, 0, 0});
+  EXPECT_TRUE(f.world->sent[0].empty());
+
+  f.world->open_attempts_before_success[0] = 1;
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->enable_calls[0], 1);
+  f.backend->poll_once();  // First open attempt fails.
+  EXPECT_FALSE(f.world->open[0]);
+  f.backend->poll_once();
+  ASSERT_TRUE(f.world->open[0]);
+  ASSERT_EQ(f.world->sent[0].size(), 1u);
+  EXPECT_EQ(f.world->sent[0][0].buttons, pad::button_a);
+  EXPECT_EQ(f.world->sent[0][0].right_trigger, 255);
+  EXPECT_EQ(f.world->sent[0][0].left_y, -100);
+}
+
+/**
+ * @brief Input, motion and battery reach the open pad, mapped onto the host state.
+ */
+TEST(GameLinkPad, ForwardsInputMotionAndBattery) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(1), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  ASSERT_TRUE(f.world->open[0]);
+  f.world->sent[0].clear();
+
+  f.backend->update(1, {pad::button_home, 7, 8, 1, 2, 3, 4});
+  f.backend->motion({{1, 0}, LI_MOTION_TYPE_ACCEL, 0.0f, 9.807f, 0.0f});
+  f.backend->motion({{1, 0}, LI_MOTION_TYPE_GYRO, 936.0f, 0.0f, 0.0f});
+  f.backend->motion({{1, 0}, 0x7F, 1.0f, 1.0f, 1.0f});  // Unknown sensor: ignored.
+  f.backend->battery({{1, 0}, LI_BATTERY_STATE_CHARGING, 150});
+  f.backend->battery({{1, 0}, LI_BATTERY_STATE_UNKNOWN, LI_BATTERY_PERCENTAGE_UNKNOWN});
+
+  ASSERT_EQ(f.world->sent[0].size(), 5u);
+  const auto &state = f.world->sent[0].back();
+  EXPECT_EQ(state.buttons, pad::button_home);
+  EXPECT_EQ(state.left_trigger, 7);
+  EXPECT_EQ(state.right_y, 4);
+  EXPECT_EQ(state.accel[2], 4096);
+  EXPECT_EQ(state.gyro[1], -13371);
+  EXPECT_EQ(state.battery_percent, 100);
+  EXPECT_EQ(state.battery_state, pad::battery_charging);
+  EXPECT_EQ(f.backend->state_of(1)->battery_percent, 100);
+
+  // Events for other gamepads do not touch this one.
+  f.backend->update(9, {pad::button_a, 0, 0, 0, 0, 0, 0});
+  f.backend->motion({{9, 0}, LI_MOTION_TYPE_ACCEL, 1.0f, 1.0f, 1.0f});
+  f.backend->battery({{9, 0}, LI_BATTERY_STATE_DISCHARGING, 5});
+  EXPECT_EQ(f.world->sent[0].size(), 5u);
+  EXPECT_FALSE(f.backend->state_of(9));
+}
+
+/**
+ * @brief With the swap on, the client's A and X reach the pad as B and Y.
+ */
+TEST(GameLinkPad, SwapsFaceButtonsWhenEnabled) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(1), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  ASSERT_TRUE(f.world->open[0]);
+
+  f.backend->update(1, {pad::button_a, 0, 0, 0, 0, 0, 0});
+  EXPECT_EQ(f.world->sent[0].back().buttons, static_cast<std::uint32_t>(pad::button_a));
+
+  f.backend->set_swap_face_buttons(true);
+  f.backend->update(1, {pad::button_a | pad::button_x, 0, 0, 0, 0, 0, 0});
+  EXPECT_EQ(f.world->sent[0].back().buttons, static_cast<std::uint32_t>(pad::button_b | pad::button_y));
+}
+
+/**
+ * @brief Rumble changes from the driver go to the client once; light-only changes do not.
+ */
+TEST(GameLinkPad, ForwardsRumbleChanges) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(0, 3), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  f.messages();
+
+  pad::feedback_t feedback;
+  feedback.low_frequency = 1000;
+  feedback.high_frequency = 2000;
+  f.world->feedback[0] = feedback;
+  f.backend->poll_once();
+  f.backend->poll_once();
+  auto sent = f.messages();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].type, platf::gamepad_feedback_e::rumble);
+  EXPECT_EQ(sent[0].id, 3);
+  EXPECT_EQ(sent[0].data.rumble.lowfreq, 1000);
+  EXPECT_EQ(sent[0].data.rumble.highfreq, 2000);
+
+  feedback.player_lights = 0x0F;
+  f.world->feedback[0] = feedback;
+  f.backend->poll_once();
+  EXPECT_TRUE(f.messages().empty());
+
+  f.world->feedback[0].reset();  // A failed read changes nothing.
+  f.backend->poll_once();
+  EXPECT_TRUE(f.messages().empty());
+}
+
+/**
+ * @brief Freeing neutralises and closes the pad; the worker then disables its node.
+ */
+TEST(GameLinkPad, FreeReleasesSlot) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(4), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  f.backend->update(4, {pad::button_a, 0, 0, 0, 0, 0, 0});
+
+  f.backend->free(4);
+  EXPECT_FALSE(f.backend->has(4));
+  EXPECT_EQ(f.world->close_calls[0], 1);
+  EXPECT_EQ(f.world->sent[0].back(), pad::host_state_t {});
+  EXPECT_TRUE(f.world->enabled[0]);
+  f.backend->poll_once();
+  EXPECT_FALSE(f.world->enabled[0]);
+
+  f.backend->free(4);  // Already free: nothing happens.
+  EXPECT_EQ(f.world->close_calls[0], 1);
+}
+
+/**
+ * @brief Four pads at once; a fifth goes to another driver; a repeated arrival keeps its slot.
+ */
+TEST(GameLinkPad, SlotLimit) {
+  fixture_t f;
+  f.world->exists[1] = false;
+  f.start();
+  EXPECT_EQ(f.alloc(0), 0);
+  EXPECT_EQ(f.alloc(1), 0);
+  EXPECT_EQ(f.alloc(2), 0);
+  EXPECT_EQ(f.alloc(3), -1);  // Slot 1 has no node.
+  EXPECT_EQ(f.alloc(0), 0);
+  EXPECT_EQ(f.backend->slot_of(0), 0u);
+  EXPECT_EQ(f.backend->slot_of(1), 2u);
+  EXPECT_EQ(f.backend->slot_of(2), 3u);
+}
+
+/**
+ * @brief A reconnecting client gets motion requests and rumble on its own queue.
+ */
+TEST(GameLinkPad, RebindRoutesFeedback) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(0, 0), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  f.messages();
+
+  auto other = f.mail->queue<platf::gamepad_feedback_msg_t>("gamelink_pad_test_other");
+  EXPECT_EQ(f.backend->rebind({7, 1}, other), -1);
+  EXPECT_EQ(f.backend->rebind({0, 1}, other), 0);
+  int motion_requests = 0;
+  while (other->peek()) {
+    motion_requests += other->pop(0ms)->id == 1 ? 1 : 0;
+  }
+  EXPECT_EQ(motion_requests, 2);
+
+  pad::feedback_t feedback;
+  feedback.low_frequency = 5;
+  f.world->feedback[0] = feedback;
+  f.backend->poll_once();
+  ASSERT_TRUE(other->peek());
+  EXPECT_EQ(other->pop(0ms)->data.rumble.lowfreq, 5);
+  EXPECT_TRUE(f.messages().empty());
+}
+
+/**
+ * @brief A failed send closes the pad and the worker reopens it.
+ */
+TEST(GameLinkPad, ReopensAfterSendFailure) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(0), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  ASSERT_TRUE(f.world->open[0]);
+
+  f.world->fail_send = true;
+  f.backend->update(0, {pad::button_b, 0, 0, 0, 0, 0, 0});
+  EXPECT_FALSE(f.world->open[0]);
+  f.world->fail_send = false;
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->open[0]);
+  EXPECT_EQ(f.world->sent[0].back().buttons, pad::button_b);
+}
+
+/**
+ * @brief A pad freed while the worker was opening it is closed, not kept.
+ */
+TEST(GameLinkPad, StaleOpenIsClosed) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(0), 0);
+  f.backend->poll_once();
+  f.world->on_open = [&f](unsigned) {
+    f.world->on_open = nullptr;
+    f.backend->free(0);
+  };
+  f.backend->poll_once();
+  EXPECT_FALSE(f.backend->has(0));
+  EXPECT_FALSE(f.world->open[0]);
+  EXPECT_EQ(f.world->close_calls[0], 1);
+}
+
+/**
+ * @brief A pad that never appears is retried until it does.
+ */
+TEST(GameLinkPad, KeepsTryingToOpen) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(0), 0);
+  f.world->open_attempts_before_success[0] = 3;
+  for (int i = 0; i < 4; ++i) {
+    f.backend->poll_once();
+  }
+  EXPECT_FALSE(f.world->open[0]);
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->open[0]);
+}
+
+/**
+ * @brief Destroying the backend closes and disables the pads it holds.
+ */
+TEST(GameLinkPad, DestructorCleansUp) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(0), 0);
+  ASSERT_EQ(f.alloc(1), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  f.backend.reset();
+  EXPECT_EQ(f.world->close_calls[0], 1);
+  EXPECT_FALSE(f.world->enabled[0]);
+  EXPECT_FALSE(f.world->enabled[1]);
+}
+
+/**
+ * @brief With its worker thread running, the backend opens a pad on its own.
+ */
+TEST(GameLinkPad, WorkerOpensPads) {
+  fixture_t f;
+  f.backend = std::make_unique<pad::backend_t>(std::make_unique<fake_ops_t>(f.world));
+  ASSERT_EQ(f.alloc(0), 0);
+  const auto deadline = std::chrono::steady_clock::now() + 2s;
+  while (f.world->sends == 0) {
+    ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+    std::this_thread::sleep_for(5ms);
+  }
+  f.backend.reset();
+  EXPECT_FALSE(f.world->enabled[0]);
+}
+
+/**
+ * @brief The real slot operations report no node for a slot that was never created.
+ */
+TEST(GameLinkPad, DeviceOpsOnMissingSlot) {
+  auto ops = pad::make_device_slot_ops();
+  // Slot 3 is never created by these tests; on a host with the driver installed it is disabled.
+  if (!ops->node_exists(3)) {
+    EXPECT_FALSE(ops->node_enabled(3));
+    EXPECT_FALSE(ops->set_enabled(3, true));
+  }
+  EXPECT_FALSE(ops->send_state(3, {}));
+  EXPECT_FALSE(ops->read_feedback(3));
+  ops->close(3);
+}
+#endif

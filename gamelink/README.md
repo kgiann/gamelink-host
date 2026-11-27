@@ -118,6 +118,77 @@ dd_config_revert_on_disconnect = enabled
 (`ensure_primary`), Steam reopens Big Picture on the physical monitor even when the virtual display is primary and the
 cursor is on it, and games launched from Big Picture follow it there.
 
+## GameLink pad (controllers)
+
+`gamepad_driver = gamelink` makes every client controller a **Nintendo Switch Pro Controller that Windows, SDL and
+Steam see as a Bluetooth pad**. Steam draws a controller's battery only for Bluetooth pads, so this is what makes the
+battery level the client reports show in Big Picture. Steam's UI code (`steamui\sp.js`) gates the battery icon on
+`is_bluetooth`. Steam opens pads through SDL, and SDL decides Bluetooth from the compatible IDs of the HID device's
+parent node. Virtual pads made with Windows' Virtual HID Framework (libvirtualhid, libvirtualgamepad) have no compatible
+IDs, so they always count as wired USB.
+
+How it works:
+
+- `gamelink/driver` is a UMDF 2 HID minidriver, one instance per pad. It answers the Switch Pro's Bluetooth protocol
+  (device info, SPI calibration reads, simple 0x3F and full 0x30 reports, IMU and player light subcommands, rumble).
+  The protocol code is shared with the host in `src/gamelink/pad/switch_pro.cpp` (parts adapted from
+  Nonary/libvirtualgamepad, MIT).
+- Each pad is a root device node `ROOT\GAMELINKPAD\0000`-`0003` with the compatible ID `GAMELINKPAD\BTHENUM`. SDL only
+  looks for the substring `BTHENUM`, and no Windows INF matches this ID, so driver ranking cannot pick the inbox
+  Bluetooth HID driver instead.
+- The host enables a slot's node when a client controller arrives and disables it when it leaves, so idle pads are
+  not in Steam's list. A pad appears about 35 ms after enabling. The host sends state with vendor feature report 0xA0
+  and polls rumble from 0xA1 every 4 ms. At startup it disables any pad a crash left enabled.
+- Up to four pads. A fifth controller, or any controller while the driver is missing, falls through to libvirtualhid
+  and then ViGEm as with `gamepad_driver = all`, so the libvirtualhid path stays usable.
+- Gyro and accelerometer are requested from the client at 100 Hz. Touchpad events are dropped (the Pro Controller has
+  none). The Switch player lights have no Moonlight equivalent, so they stay on the host.
+
+### Build, install and remove the driver
+
+Building needs Visual Studio 2022 Build Tools (C++ workload) and the Windows Driver Kit 10.0.26100. g1 has both since
+2026-11-27 (`winget install Microsoft.VisualStudio.2022.BuildTools` with the VCTools workload, and
+`winget install Microsoft.WindowsWDK.10.0.26100`). The host itself still builds with MSYS2.
+
+From PowerShell on g1, in the checkout:
+
+```powershell
+gamelink\driver\build-driver.ps1                  # build\gamelinkpad\ (inf, dll, cat, cer) and build\gamelinkpadctl.exe
+gamelink\driver\install-driver.ps1                # elevated
+```
+
+`build-driver.ps1` signs the catalog and DLL with a self-signed certificate, `CN=GameLink Pad Driver`. The certificate
+is limited to code signing, is created on first use in the building user's `CurrentUser\My`, and its private key is
+not exportable. `install-driver.ps1` trusts that certificate in `LocalMachine\Root` and `TrustedPublisher`, adds the
+package to the driver store (`pnputil /add-driver`), and creates the four pad nodes, disabled. The driver runs in user
+mode (WUDFHost), so Windows test-signing mode is not needed.
+
+Remove everything (the nodes, the driver package and the certificate) with:
+
+```powershell
+gamelink\driver\uninstall-driver.ps1              # elevated
+```
+
+To update the driver, run `build-driver.ps1` then `install-driver.ps1` again. Each build gets a newer `DriverVer`, so
+Windows takes the new package. Existing nodes pick it up when they are next enabled, or straight away after
+`pnputil /restart-device "ROOT\GAMELINKPAD\0000"`.
+
+`gamelinkpadctl.exe` (elevated) checks a pad without a stream:
+
+- `status` lists the nodes.
+- `enable N` and `disable N` switch a node.
+- `test N 40 60` enables slot N for 60 s with a 40 % discharging battery and presses B once a second.
+
+`Steam\logs\controller.txt` shows a GameLink pad as `SDL Mapping for 57e/2009: 0500…`. The leading `0500` is SDL's
+Bluetooth bus; a wired pad shows `0300`.
+
+Then set `gamepad_driver = gamelink` in `gamelink.conf` and restart the service. The value is conf-only: the web UI's
+driver list does not offer it, so set it in the file.
+
+Buttons map by position: the client's bottom face button is where Nintendo prints B. To map by label instead, so the
+bottom button is the Switch A button (and the left one Y), add `gamelink_pad_swap_face_buttons = enabled`, also
+conf-only. Steam's own "Use Nintendo Button Layout" setting changes what Steam does with the buttons, on top of this.
+
 ## Running GameLink on g1
 
 GameLink builds as `gamelink.exe` with the service wrapper `tools\gamelinksvc.exe`, registered as `GameLinkService`

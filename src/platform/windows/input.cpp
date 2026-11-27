@@ -34,6 +34,7 @@
 #include "src/logging.h"
 #include "src/platform/common.h"
 #include "src/platform/virtualhid_input.h"
+#include "src/platform/windows/gamelink_pad.h"
 
 namespace platf {
   using namespace std::literals;
@@ -522,6 +523,7 @@ namespace platf {
   struct input_raw_t {
     virtualhid::input_context_t virtualhid;  ///< libvirtualhid input context.
     std::unique_ptr<vigem_t> vigem;  ///< ViGEm fallback context.
+    std::unique_ptr<gamelink::pad::backend_t> gamelink_pad;  ///< GameLink pads, when `gamepad_driver = gamelink`.
   };
 
   /**
@@ -560,6 +562,10 @@ namespace platf {
 
   input_t input() {
     input_t result {new input_raw_t {}};
+    if (config::input.controller && config::input.gamepad_driver == config::GAMEPAD_DRIVER_GAMELINK) {
+      result->gamelink_pad = std::make_unique<gamelink::pad::backend_t>(gamelink::pad::make_device_slot_ops());
+      result->gamelink_pad->set_swap_face_buttons(config::input.gamelink_pad_swap_face_buttons);
+    }
 
     if (auto &raw = *result; config::input.controller && !should_use_virtualhid_gamepads(raw) && virtualhid::should_try_vigembus_fallback(config::input.gamepad, false, config::input.gamepad_driver)) {
       if (config::input.gamepad_driver == config::GAMEPAD_DRIVER_VIGEMBUS) {
@@ -665,6 +671,9 @@ namespace platf {
 
   int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_t &metadata, feedback_queue_t feedback_queue) {
     auto raw = (input_raw_t *) input.get();
+    if (raw->gamelink_pad && raw->gamelink_pad->alloc(id, metadata, feedback_queue) == 0) {
+      return 0;
+    }
     const auto use_virtualhid = should_use_virtualhid_gamepads(*raw);
 
     if (use_virtualhid && virtualhid::alloc_gamepad(raw->virtualhid, id, metadata, feedback_queue) == 0) {
@@ -729,6 +738,9 @@ namespace platf {
   int rebind_gamepad(input_t &input, const gamepad_id_t &id, feedback_queue_t feedback_queue) {
     auto raw = (input_raw_t *) input.get();
 
+    if (raw->gamelink_pad && raw->gamelink_pad->has(id.globalIndex)) {
+      return raw->gamelink_pad->rebind(id, std::move(feedback_queue));
+    }
     if (virtualhid::has_gamepad(raw->virtualhid, id.globalIndex)) {
       return virtualhid::rebind_gamepad(raw->virtualhid, id, std::move(feedback_queue));
     }
@@ -743,6 +755,10 @@ namespace platf {
   void free_gamepad(input_t &input, int nr) {
     auto raw = (input_raw_t *) input.get();
 
+    if (raw->gamelink_pad && raw->gamelink_pad->has(nr)) {
+      raw->gamelink_pad->free(nr);
+      return;
+    }
     if (virtualhid::has_gamepad(raw->virtualhid, nr)) {
       virtualhid::free_gamepad(raw->virtualhid, nr);
       return;
@@ -1006,6 +1022,10 @@ namespace platf {
    */
   void gamepad_update(input_t &input, int nr, const gamepad_state_t &gamepad_state) {
     auto raw = (input_raw_t *) input.get();
+    if (raw->gamelink_pad && raw->gamelink_pad->has(nr)) {
+      raw->gamelink_pad->update(nr, gamepad_state);
+      return;
+    }
     if (virtualhid::has_gamepad(raw->virtualhid, nr)) {
       virtualhid::gamepad_update(raw->virtualhid, nr, gamepad_state);
       return;
@@ -1184,6 +1204,9 @@ namespace platf {
    */
   void gamepad_touch(input_t &input, const gamepad_touch_t &touch) {
     auto raw = (input_raw_t *) input.get();
+    if (raw->gamelink_pad && raw->gamelink_pad->has(touch.id.globalIndex)) {
+      return;  // A Switch Pro Controller has no touchpad.
+    }
     if (virtualhid::has_gamepad(raw->virtualhid, touch.id.globalIndex)) {
       virtualhid::gamepad_touch(raw->virtualhid, touch);
       return;
@@ -1218,6 +1241,10 @@ namespace platf {
    */
   void gamepad_motion(input_t &input, const gamepad_motion_t &motion) {
     auto raw = (input_raw_t *) input.get();
+    if (raw->gamelink_pad && raw->gamelink_pad->has(motion.id.globalIndex)) {
+      raw->gamelink_pad->motion(motion);
+      return;
+    }
     if (virtualhid::has_gamepad(raw->virtualhid, motion.id.globalIndex)) {
       virtualhid::gamepad_motion(raw->virtualhid, motion);
       return;
@@ -1251,6 +1278,10 @@ namespace platf {
    */
   void gamepad_battery(input_t &input, const gamepad_battery_t &battery) {
     auto raw = (input_raw_t *) input.get();
+    if (raw->gamelink_pad && raw->gamelink_pad->has(battery.id.globalIndex)) {
+      raw->gamelink_pad->battery(battery);
+      return;
+    }
     if (virtualhid::has_gamepad(raw->virtualhid, battery.id.globalIndex)) {
       virtualhid::gamepad_battery(raw->virtualhid, battery);
       return;
@@ -1330,7 +1361,7 @@ namespace platf {
   platform_caps::caps_t get_capabilities() {
     platform_caps::caps_t caps = 0;
 
-    if (config::input.gamepad_driver != config::GAMEPAD_DRIVER_NONE && virtualhid::configured_gamepad_supports_controller_extensions()) {
+    if (config::input.gamepad_driver == config::GAMEPAD_DRIVER_GAMELINK || (config::input.gamepad_driver != config::GAMEPAD_DRIVER_NONE && virtualhid::configured_gamepad_supports_controller_extensions())) {
       caps |= platform_caps::controller_touch;
     }
 

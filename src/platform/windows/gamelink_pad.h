@@ -1,0 +1,224 @@
+/**
+ * @file src/platform/windows/gamelink_pad.h
+ * @brief GameLink pad gamepad backend: Switch Pro Controllers that Steam sees as Bluetooth pads.
+ *
+ * @details Selected with `gamepad_driver = gamelink`. Each client controller takes one of four pad
+ * slots driven by the GameLink pad driver (see `gamelink/driver`). Allocation never blocks the
+ * input thread: a worker enables the slot's device node, opens its HID collection and from then on
+ * polls rumble. Input, motion and battery go to the driver straight away once the pad is open, and
+ * the latest state is sent as soon as it opens.
+ */
+#pragma once
+
+// standard includes
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+
+// local includes
+#include "src/gamelink/pad/switch_pro.h"
+#include "src/platform/common.h"
+
+namespace gamelink::pad {
+  /**
+   * @brief Operations on pad slots, so the backend's logic can be tested without the driver.
+   */
+  class slot_ops_t {
+  public:
+    virtual ~slot_ops_t() = default;
+
+    /**
+     * @brief Whether a slot's device node exists (the driver is installed).
+     * @param slot The slot.
+     * @return `true` if the node exists.
+     */
+    virtual bool node_exists(unsigned slot) = 0;
+
+    /**
+     * @brief Whether a slot's device node is enabled.
+     * @param slot The slot.
+     * @return `true` if enabled.
+     */
+    virtual bool node_enabled(unsigned slot) = 0;
+
+    /**
+     * @brief Enable or disable a slot's device node.
+     * @param slot The slot.
+     * @param enabled `true` to enable.
+     * @return `true` on success.
+     */
+    virtual bool set_enabled(unsigned slot, bool enabled) = 0;
+
+    /**
+     * @brief Open the slot's HID collection if it is present.
+     * @param slot The slot.
+     * @return `true` once open.
+     */
+    virtual bool open(unsigned slot) = 0;
+
+    /**
+     * @brief Close the slot's HID collection.
+     * @param slot The slot.
+     */
+    virtual void close(unsigned slot) = 0;
+
+    /**
+     * @brief Send the host state to an open slot.
+     * @param slot The slot.
+     * @param state The state.
+     * @return `true` on success.
+     */
+    virtual bool send_state(unsigned slot, const host_state_t &state) = 0;
+
+    /**
+     * @brief Read feedback from an open slot.
+     * @param slot The slot.
+     * @return The feedback, or nothing on failure.
+     */
+    virtual std::optional<feedback_t> read_feedback(unsigned slot) = 0;
+  };
+
+  /**
+   * @brief Slot operations backed by the real device nodes and HID handles.
+   * @return The operations.
+   */
+  std::unique_ptr<slot_ops_t> make_device_slot_ops();
+
+  /**
+   * @brief The GameLink pad backend.
+   */
+  class backend_t {
+  public:
+    static constexpr unsigned slot_count = 4;  ///< Pad slots.
+    static constexpr std::chrono::milliseconds poll_interval {4};  ///< Worker cadence: opening pads and polling rumble.
+    static constexpr std::chrono::seconds open_timeout {5};  ///< How long a pad may take to appear after enabling.
+
+    /**
+     * @brief Start the backend.
+     * @details Disables any pad left enabled by a previous run, then starts the worker.
+     * @param ops Slot operations.
+     * @param start_worker Start the worker thread; tests pass `false` and call `poll_once()`.
+     */
+    explicit backend_t(std::unique_ptr<slot_ops_t> ops, bool start_worker = true);
+    ~backend_t();
+    backend_t(const backend_t &) = delete;
+    backend_t &operator=(const backend_t &) = delete;
+
+    /**
+     * @brief Whether the driver is installed (at least one slot's node exists).
+     * @return `true` when pads can be allocated.
+     */
+    bool available() const;
+
+    /**
+     * @brief Take a slot for a client controller.
+     * @param id The gamepad IDs.
+     * @param metadata The client's arrival metadata.
+     * @param feedback_queue Queue for rumble and motion requests to the client.
+     * @return 0 on success, -1 if the backend is unavailable or every slot is taken.
+     */
+    int alloc(const platf::gamepad_id_t &id, const platf::gamepad_arrival_t &metadata, platf::feedback_queue_t feedback_queue);
+
+    /**
+     * @brief Route a pad's feedback to a reconnected client.
+     * @param id The gamepad IDs.
+     * @param feedback_queue The new client's feedback queue.
+     * @return 0 on success, -1 if the gamepad is not ours.
+     */
+    int rebind(const platf::gamepad_id_t &id, platf::feedback_queue_t feedback_queue);
+
+    /**
+     * @brief Map face buttons by label instead of by position.
+     * @details When on, the client's A/B and X/Y are swapped before they reach the pad (see
+     * `swap_face_buttons`). Applies to the next state update.
+     * @param enabled `true` to swap.
+     */
+    void set_swap_face_buttons(bool enabled);
+
+    /**
+     * @brief Whether a global gamepad index belongs to this backend.
+     * @param nr The global index.
+     * @return `true` if it is ours.
+     */
+    bool has(int nr) const;
+
+    /**
+     * @brief Release a gamepad's slot; the worker disables its node.
+     * @param nr The global index.
+     */
+    void free(int nr);
+
+    /**
+     * @brief Apply buttons, triggers and sticks.
+     * @param nr The global index.
+     * @param state The client state.
+     */
+    void update(int nr, const platf::gamepad_state_t &state);
+
+    /**
+     * @brief Apply a motion sample.
+     * @param motion The sample.
+     */
+    void motion(const platf::gamepad_motion_t &motion);
+
+    /**
+     * @brief Apply a battery report.
+     * @param battery The report.
+     */
+    void battery(const platf::gamepad_battery_t &battery);
+
+    /**
+     * @brief The slot a global index occupies.
+     * @param nr The global index.
+     * @return The slot, or nothing if the index is not ours.
+     */
+    std::optional<unsigned> slot_of(int nr) const;
+
+    /**
+     * @brief The host state held for a global index.
+     * @param nr The global index.
+     * @return The state, or nothing if the index is not ours.
+     */
+    std::optional<host_state_t> state_of(int nr) const;
+
+    /**
+     * @brief Run one worker pass synchronously (tests use this instead of the worker thread).
+     */
+    void poll_once();
+
+  private:
+    /**
+     * @brief One pad slot.
+     */
+    struct slot_t {
+      bool active = false;  ///< Taken by a client controller.
+      int global_index = -1;  ///< Owner's global gamepad index.
+      std::uint8_t client_index = 0;  ///< Owner's client-relative index, for feedback.
+      platf::feedback_queue_t feedback_queue;  ///< Owner's feedback queue.
+      host_state_t state;  ///< Latest state from the client.
+      bool enabled = false;  ///< Node enabled by us.
+      bool open = false;  ///< HID collection open.
+      std::chrono::steady_clock::time_point enabled_at;  ///< When the node was enabled.
+      bool timeout_logged = false;  ///< Open timeout already logged.
+      feedback_t last_feedback;  ///< Last feedback forwarded.
+      std::uint32_t generation = 0;  ///< Bumped on every alloc and free, to spot stale worker results.
+    };
+
+    void send_locked(unsigned slot);
+    void worker();
+
+    std::unique_ptr<slot_ops_t> ops_;
+    bool available_ = false;
+    std::atomic<bool> swap_face_buttons_ {false};  ///< Swap A/B and X/Y before sending state.
+    mutable std::mutex mutex_;
+    std::array<slot_t, slot_count> slots_ {};
+    std::atomic<bool> stop_ {false};
+    std::condition_variable wake_;
+    std::thread thread_;
+  };
+}  // namespace gamelink::pad

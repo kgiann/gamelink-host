@@ -5,6 +5,20 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### GameLink pad: Bluetooth-style Switch Pro pads (Windows)
+- Steam never showed a controller's battery: it draws it only for Bluetooth pads, and every VHF-based virtual pad
+  (libvirtualhid, libvirtualgamepad) counts as wired USB. libvirtualhid also needs a paid licence and cannot be patched.
+- New UMDF HID minidriver `gamelink/driver` (built with the WDK, self-signed, user mode) presents each pad as a Switch
+  Pro Controller on `ROOT\GAMELINKPAD\000N` with the compatible ID `GAMELINKPAD\BTHENUM`, which SDL and Steam treat as
+  Bluetooth. Protocol in `src/gamelink/pad/switch_pro.*`, host backend in `src/platform/windows/gamelink_pad*.*`,
+  selected with `gamepad_driver = gamelink`; libvirtualhid and ViGEm remain as fallbacks. Buttons map by position;
+  `gamelink_pad_swap_face_buttons = enabled` swaps A/B and X/Y to map them by label.
+- SDL adds a Bluetooth Switch pad only after reading an input report, so the driver repeats its idle 0x3F report about
+  once a second until the pad is switched to full mode; without it pads stayed hidden until a button press.
+- Checked on g1 on live streams from the Apple TV: Big Picture shows the battery, Nintendo glyphs, gyro and rumble work,
+  and two pads appear at connect without a button press, each ready 5-15 ms after the client's controller arrives, with
+  all buttons working. Unit tests cover the protocol and the backend.
+
 ### Display changes stick after wake
 - After g1 woke, the virtual display did not stay the only or primary display: Windows restored its saved layout a
   moment after the switch, so Steam and games opened on the physical monitor. Upstream regression

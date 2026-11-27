@@ -1,0 +1,70 @@
+; GameLink pad driver: UMDF 2 HID minidriver presenting a Switch Pro Controller.
+; build-driver.ps1 turns this template into gamelinkpad.inf (fills in DriverVer and the UMDF version).
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %ProviderString%
+DriverVer   = @DRIVER_VER@
+CatalogFile = gamelinkpad.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskDescription%,,,
+
+[SourceDisksFiles]
+gamelinkpad.dll = 1
+
+[Manufacturer]
+%ManufacturerString% = GameLink, NTamd64.10.0...19041
+
+[GameLink.NTamd64.10.0...19041]
+%DeviceDesc% = GameLinkPad, ROOT\GAMELINKPAD
+
+[GameLinkPad.NT]
+CopyFiles = GameLinkPadCopy
+Include   = MsHidUmdf.inf
+Needs     = MsHidUmdf.NT
+Include   = WUDFRD.inf
+Needs     = WUDFRD_LowerFilter.NT
+
+[GameLinkPad.NT.hw]
+Include = MsHidUmdf.inf
+Needs   = MsHidUmdf.NT.hw
+Include = WUDFRD.inf
+Needs   = WUDFRD_LowerFilter.NT.hw
+
+[GameLinkPad.NT.Services]
+Include = MsHidUmdf.inf
+Needs   = MsHidUmdf.NT.Services
+Include = WUDFRD.inf
+Needs   = WUDFRD_LowerFilter.NT.Services
+
+[GameLinkPad.NT.Filters]
+Include = WUDFRD.inf
+Needs   = WUDFRD_LowerFilter.NT.Filters
+
+[GameLinkPad.NT.Wdf]
+UmdfService                = "GameLinkPad", GameLinkPadInstall
+UmdfServiceOrder           = GameLinkPad
+UmdfKernelModeClientPolicy = AllowKernelModeClients
+UmdfFileObjectPolicy       = AllowNullAndUnknownFileObjects
+UmdfMethodNeitherAction    = Copy
+UmdfFsContextUsePolicy     = CanUseFsContext2
+
+[GameLinkPadInstall]
+UmdfLibraryVersion = @UMDF_VERSION@
+ServiceBinary      = "%13%\gamelinkpad.dll"
+
+[GameLinkPadCopy]
+gamelinkpad.dll
+
+[Strings]
+ProviderString     = "GameLink"
+ManufacturerString = "GameLink"
+DiskDescription    = "GameLink pad driver"
+DeviceDesc         = "GameLink virtual pad"

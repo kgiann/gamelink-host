@@ -67,6 +67,10 @@ set_target_properties(sunshine_rc_object PROPERTIES
 set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/gamelink_shell.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/gamelink_shell.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/gamelink_pad.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/gamelink_pad.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/gamelink_pad_device.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/gamelink_pad_device.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/publish.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/misc.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/misc.cpp"
@@ -105,6 +109,8 @@ list(PREPEND PLATFORM_LIBRARIES
         minhook::minhook
         ntdll
         setupapi
+        cfgmgr32
+        hid
         shlwapi
         synchronization.lib
         userenv
