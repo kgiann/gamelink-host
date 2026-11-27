@@ -31,3 +31,9 @@ It wakes g1 with Wake-on-LAN if it is asleep, pushes the current commit straight
 and runs `g1-build.ps1` there. Commit first: only committed work reaches g1. The output is `build\sunshine.exe` on
 g1. Pass `--reconfigure` after CMake changes. Override the host with `GAMELINK_HOST`, `GAMELINK_HOST_MAC` and
 `GAMELINK_BROADCAST`.
+
+## Changelog and to-do
+
+`gamelink/CHANGELOG.md` records GameLink's changes on top of upstream, newest first: add an entry with every change
+(what was wrong or missing, what changed with the files or identifiers involved, how it was checked).
+`gamelink/TODO.md` is the to-do list; it is maintained by hand, so tick items off but do not restructure it.
