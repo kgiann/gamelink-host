@@ -31,8 +31,16 @@ gamelink/scripts/remote-build.sh
 
 It wakes g1 with Wake-on-LAN if it is asleep, pushes the current commit straight to g1 (GitHub is not involved),
 and runs `g1-build.ps1` there. Commit first: only committed work reaches g1. The output is `build\sunshine.exe` on
-g1. Pass `--reconfigure` after CMake changes. Override the host with `GAMELINK_HOST`, `GAMELINK_HOST_MAC` and
-`GAMELINK_BROADCAST`.
+g1. Pass `--reconfigure` after CMake changes. The host's MAC and broadcast address are not kept in git. Put them in an untracked file,
+`~/.config/gamelink/host.env` (or the path in `GAMELINK_CONFIG`), which `wake-g1.sh` reads:
+
+```bash
+GAMELINK_HOST_MAC=aa:bb:cc:dd:ee:ff
+GAMELINK_BROADCAST=192.0.2.255
+# GAMELINK_HOST=g1   # optional, the ssh host name
+```
+
+The same variables set in the environment take the place of the file.
 
 ## Changelog and to-do
 

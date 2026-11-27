@@ -5,6 +5,13 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Host MAC and broadcast address out of git
+- `wake-g1.sh` carried g1's MAC and the LAN broadcast address as defaults, in a public fork.
+- They now come from an untracked file, `~/.config/gamelink/host.env` (or `GAMELINK_CONFIG`), or from the environment;
+  the script says what to set when g1 is asleep and they are missing. The values were also removed from the branch's
+  history.
+- Ran `wake-g1.sh` with the config file in place and with it missing.
+
 ### `main` is the GameLink branch
 - GameLink work had no home branch: `master` mirrored upstream and everything else was a `gamelink/*` branch.
 - `main` now holds GameLink and is the fork's default branch on GitHub; `master` tracks `upstream/master` and is only
