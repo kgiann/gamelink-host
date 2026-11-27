@@ -132,6 +132,23 @@ TEST(GameLinkPadProtocol, FeedbackRoundTrips) {
 }
 
 /**
+ * @brief The unplug request is feature report 0xA2 of the current version, and other reports are not taken for it.
+ */
+TEST(GameLinkPadProtocol, UnplugRequest) {
+  auto report = pad::encode_unplug();
+  EXPECT_EQ(report[0], pad::feature_unplug);
+  EXPECT_TRUE(pad::is_unplug(report.data(), report.size()));
+  EXPECT_TRUE(pad::is_unplug(report.data(), 2));
+
+  EXPECT_FALSE(pad::is_unplug(nullptr, report.size()));
+  EXPECT_FALSE(pad::is_unplug(report.data(), 1));
+  const auto state = pad::encode_host_state({});
+  EXPECT_FALSE(pad::is_unplug(state.data(), state.size()));
+  report[1] = 9;
+  EXPECT_FALSE(pad::is_unplug(report.data(), report.size()));
+}
+
+/**
  * @brief Motion converts into the pad's axis frame at the served calibration, saturating at the int16 range.
  */
 TEST(GameLinkPadProtocol, MotionUsesPadFrameAndCalibration) {
@@ -181,7 +198,7 @@ TEST(GameLinkPadProtocol, DescriptorDeclaresAllReports) {
   EXPECT_EQ(descriptor[1], 0x01);
   EXPECT_EQ(descriptor[3], 0x04);  // Joystick.
   EXPECT_EQ(descriptor.back(), 0xC0);
-  for (const std::uint8_t id : {pad::report_simple, pad::report_subcommand_reply, pad::report_full, pad::output_rumble_subcommand, pad::output_rumble, pad::feature_host_state, pad::feature_feedback}) {
+  for (const std::uint8_t id : {pad::report_simple, pad::report_subcommand_reply, pad::report_full, pad::output_rumble_subcommand, pad::output_rumble, pad::feature_host_state, pad::feature_feedback, pad::feature_unplug}) {
     bool found = false;
     for (std::size_t i = 0; i + 1 < descriptor.size(); ++i) {
       found = found || (descriptor[i] == 0x85 && descriptor[i + 1] == id);

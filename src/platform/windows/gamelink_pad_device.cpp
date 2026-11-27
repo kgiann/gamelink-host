@@ -196,8 +196,11 @@ namespace gamelink::pad::win {
   DWORD set_node_enabled(unsigned slot, bool enabled) {
     DEVINST node;
     CONFIGRET result = locate(slot, node);
-    if (result == CR_SUCCESS) {
-      result = enabled ? CM_Enable_DevNode(node, 0) : CM_Disable_DevNode(node, CM_DISABLE_UI_NOT_OK | CM_DISABLE_PERSIST);
+    if (result == CR_SUCCESS && !enabled) {
+      result = CM_Disable_DevNode(node, CM_DISABLE_UI_NOT_OK | CM_DISABLE_PERSIST);
+    } else if (result == CR_SUCCESS) {
+      // An unplugged pad is enabled but failed: restart it instead.
+      result = query_node(slot) == node_state_e::failed ? CM_Setup_DevNode(node, CM_SETUP_DEVNODE_READY) : CM_Enable_DevNode(node, 0);
     }
     return result == CR_SUCCESS ? ERROR_SUCCESS : CM_MapCrToWin32Err(result, ERROR_GEN_FAILURE);
   }
@@ -240,6 +243,16 @@ namespace gamelink::pad::win {
       }
     }
     return std::nullopt;
+  }
+
+  DWORD unplug_node(unsigned slot) {
+    const auto path = hid_path(slot);
+    if (!path) {
+      return ERROR_NOT_FOUND;
+    }
+    hid_handle_t handle;
+    const DWORD result = handle.open(*path);
+    return result == ERROR_SUCCESS ? handle.send_unplug() : result;
   }
 
   hid_handle_t::~hid_handle_t() {
@@ -295,5 +308,13 @@ namespace gamelink::pad::win {
       return std::nullopt;
     }
     return decode_feedback(report, sizeof(report));
+  }
+
+  DWORD hid_handle_t::send_unplug() {
+    if (!is_open()) {
+      return ERROR_INVALID_HANDLE;
+    }
+    auto report = encode_unplug();
+    return HidD_SetFeature(handle_, report.data(), static_cast<ULONG>(report.size())) ? ERROR_SUCCESS : GetLastError();
   }
 }  // namespace gamelink::pad::win

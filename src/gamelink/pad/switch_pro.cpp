@@ -401,6 +401,17 @@ namespace gamelink::pad {
     return feedback;
   }
 
+  std::array<std::uint8_t, feature_report_size> encode_unplug() {
+    std::array<std::uint8_t, feature_report_size> out {};
+    out[0] = feature_unplug;
+    out[1] = feature_version;
+    return out;
+  }
+
+  bool is_unplug(const std::uint8_t *data, std::size_t size) {
+    return data != nullptr && size >= 2 && data[0] == feature_unplug && data[1] == feature_version;
+  }
+
   std::uint32_t swap_face_buttons(std::uint32_t buttons) {
     constexpr std::uint32_t face = button_a | button_b | button_x | button_y;
     std::uint32_t result = buttons & ~face;
@@ -541,6 +552,7 @@ namespace gamelink::pad {
       vendor_report(output_rumble, output_report_size - 1, 0x91);
       vendor_report(feature_host_state, feature_report_size - 1, 0xB1);
       vendor_report(feature_feedback, feature_report_size - 1, 0xB1);
+      vendor_report(feature_unplug, feature_report_size - 1, 0xB1);
       d.push_back(0xC0);  // End Collection
       return d;
     }();

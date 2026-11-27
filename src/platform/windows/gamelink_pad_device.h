@@ -97,6 +97,16 @@ namespace gamelink::pad::win {
   std::optional<std::wstring> hid_path(unsigned slot);
 
   /**
+   * @brief Unplug a pad: ask its driver to fail the device (feature report 0xA2).
+   *
+   * @details Windows then surprise-removes the pad's HID collection, which no application can veto, and the node
+   * shows a problem until it is disabled or restarted. Opens its own handle to the collection.
+   * @param slot The slot.
+   * @return ERROR_SUCCESS, ERROR_NOT_FOUND when the pad's HID collection is not present, or another Win32 error.
+   */
+  DWORD unplug_node(unsigned slot);
+
+  /**
    * @brief An open handle to a pad's HID collection, used for the GameLink feature reports.
    */
   class hid_handle_t {
@@ -149,6 +159,12 @@ namespace gamelink::pad::win {
      * @return The feedback, or nothing on failure.
      */
     std::optional<feedback_t> read_feedback();
+
+    /**
+     * @brief Ask the driver to unplug the pad (feature report 0xA2).
+     * @return ERROR_SUCCESS or a Win32 error.
+     */
+    DWORD send_unplug();
 
   private:
     HANDLE handle_ = INVALID_HANDLE_VALUE;

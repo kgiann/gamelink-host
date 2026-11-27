@@ -37,6 +37,7 @@ namespace gamelink::pad {
   inline constexpr std::uint8_t output_rumble = 0x10;  ///< Output: rumble only.
   inline constexpr std::uint8_t feature_host_state = 0xA0;  ///< Feature (set): GameLink host state for the pad.
   inline constexpr std::uint8_t feature_feedback = 0xA1;  ///< Feature (get): rumble and lights for the GameLink host.
+  inline constexpr std::uint8_t feature_unplug = 0xA2;  ///< Feature (set): the GameLink host unplugs the pad.
 
   inline constexpr std::size_t input_report_size = 49;  ///< Bytes in a 0x21 or 0x30 input report, report ID included.
   inline constexpr std::size_t simple_report_size = 12;  ///< Bytes in a 0x3F input report, report ID included.
@@ -179,6 +180,24 @@ namespace gamelink::pad {
    * @return The feedback, or nothing if the report is not a valid 0xA1 report of a known version.
    */
   std::optional<feedback_t> decode_feedback(const std::uint8_t *data, std::size_t size);
+
+  /**
+   * @brief Serialise an unplug request into feature report 0xA2.
+   *
+   * @details The driver answers it by failing its device, which Windows handles like a Bluetooth pad going out of
+   * range: a surprise removal that applications cannot veto. A polite disable is vetoed for as long as any
+   * application (Steam's web helper, for one) keeps the pad open.
+   * @return The feature report, report ID first, `feature_report_size` bytes.
+   */
+  std::array<std::uint8_t, feature_report_size> encode_unplug();
+
+  /**
+   * @brief Whether a feature report is a valid 0xA2 unplug request.
+   * @param data The report, report ID first.
+   * @param size Bytes in `data`.
+   * @return `true` for a 0xA2 report of a known version.
+   */
+  bool is_unplug(const std::uint8_t *data, std::size_t size);
 
   /**
    * @brief Swap the face buttons: A with B and X with Y.

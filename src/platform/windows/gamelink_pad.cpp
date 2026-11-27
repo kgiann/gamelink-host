@@ -60,6 +60,14 @@ namespace gamelink::pad {
         return handles_[slot].send_state(state) == ERROR_SUCCESS;
       }
 
+      bool unplug(unsigned slot) override {
+        const DWORD result = win::unplug_node(slot);
+        if (result != ERROR_SUCCESS && result != ERROR_NOT_FOUND) {
+          BOOST_LOG(warning) << "GameLink pad: cannot unplug slot "sv << slot << ": error "sv << result;
+        }
+        return result == ERROR_SUCCESS;
+      }
+
       std::optional<feedback_t> read_feedback(unsigned slot) override {
         return handles_[slot].read_feedback();
       }
@@ -80,10 +88,9 @@ namespace gamelink::pad {
         continue;
       }
       available_ = true;
-      // A pad left enabled by a crash would show up in Steam as a controller nobody holds.
-      if (ops_->node_enabled(slot)) {
-        ops_->set_enabled(slot, false);
-      }
+      // A pad left enabled by a crash would show up in Steam as a controller nobody holds. The worker turns it
+      // off: a disable that an application vetoes takes about five seconds.
+      slots_[slot].enabled = ops_->node_enabled(slot);
     }
     if (available_) {
       BOOST_LOG(info) << "GameLink pad: driver found, pads will be Bluetooth Switch Pro Controllers"sv;
@@ -109,6 +116,7 @@ namespace gamelink::pad {
         ops_->close(slot);
       }
       if (slots_[slot].enabled) {
+        ops_->unplug(slot);
         ops_->set_enabled(slot, false);
       }
     }
@@ -314,7 +322,7 @@ namespace gamelink::pad {
             s.timeout_logged = true;
           }
           work[slot].action = action_e::open;
-        } else if (!s.active && s.enabled) {
+        } else if (!s.active && s.enabled && now >= s.disable_retry_at) {
           work[slot].action = action_e::disable;
         }
       }
@@ -322,6 +330,7 @@ namespace gamelink::pad {
 
     // Device node changes and HID enumeration can take a while: do them without the lock.
     std::array<bool, slot_count> done {};
+    std::array<bool, slot_count> unplugged {};
     for (unsigned slot = 0; slot < slot_count; ++slot) {
       switch (work[slot].action) {
         case action_e::enable:
@@ -331,6 +340,9 @@ namespace gamelink::pad {
           done[slot] = ops_->open(slot);
           break;
         case action_e::disable:
+          // Unplug first: Windows then removes the pad even while Steam holds it open, and the disable that
+          // follows no longer waits for applications to let go of it.
+          unplugged[slot] = ops_->unplug(slot);
           done[slot] = ops_->set_enabled(slot, false);
           break;
         case action_e::none:
@@ -363,8 +375,13 @@ namespace gamelink::pad {
           send_locked(slot);
           break;
         case action_e::disable:
-          if (done[slot] && !s.active) {
+          if (done[slot] || unplugged[slot]) {
+            // Either way the pad is gone; an unplugged node that could not be disabled is restarted on its next enable.
             s.enabled = false;
+            BOOST_LOG(info) << "GameLink pad: slot "sv << slot << (done[slot] ? " disabled"sv : " unplugged"sv);
+          } else {
+            s.disable_retry_at = std::chrono::steady_clock::now() + disable_retry_interval;
+            BOOST_LOG(warning) << "GameLink pad: slot "sv << slot << " is still present; retrying in "sv << disable_retry_interval.count() << " s"sv;
           }
           break;
         case action_e::none:

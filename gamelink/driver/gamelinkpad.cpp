@@ -6,8 +6,8 @@
  * host creates with a Bluetooth compatible ID. HIDClass puts the pad's HID collection directly
  * under that node, so SDL and Steam classify the pad as a Bluetooth Switch Pro Controller, which is
  * what makes Steam show its battery level. The host sends the pad's state with feature report 0xA0
- * and reads rumble back with feature report 0xA1; everything else is the console protocol, handled
- * by `gamelink::pad::device_t`.
+ * and reads rumble back with feature report 0xA1; feature report 0xA2 unplugs the pad. Everything else
+ * is the console protocol, handled by `gamelink::pad::device_t`.
  */
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -309,6 +309,14 @@ namespace {
       case IOCTL_UMDF_HID_SET_FEATURE:
         {
           const auto report = written_report(request);
+          if (report && gamelink::pad::is_unplug(report->data(), report->size())) {
+            // Fail the device the way a Bluetooth pad drops out of range: Windows surprise-removes the HID
+            // collection, which applications holding it open cannot veto (they can veto a disable).
+            WdfRequestSetInformation(request, report->size());
+            WdfRequestComplete(request, STATUS_SUCCESS);
+            WdfDeviceSetFailed(context->device, WdfDeviceFailedNoRestart);
+            return;
+          }
           const auto state = report ? gamelink::pad::decode_host_state(report->data(), report->size()) : std::nullopt;
           if (!state) {
             status = STATUS_INVALID_PARAMETER;

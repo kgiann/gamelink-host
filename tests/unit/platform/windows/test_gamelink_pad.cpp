@@ -37,11 +37,16 @@ namespace {
     std::array<int, 4> enable_calls {};  ///< set_enabled(true) calls.
     std::array<int, 4> disable_calls {};  ///< set_enabled(false) calls.
     std::array<int, 4> close_calls {};  ///< close() calls.
+    std::array<int, 4> unplug_calls {};  ///< unplug() calls.
+    std::array<bool, 4> unplugged {};  ///< Pad unplugged (node failed) per slot.
+    std::array<bool, 4> veto_disable {};  ///< Make set_enabled(false) fail, as when an application vetoes it.
+    bool unplug_works = true;  ///< Whether the driver takes unplug requests.
     std::array<std::vector<pad::host_state_t>, 4> sent;  ///< States sent per slot.
     std::array<std::optional<pad::feedback_t>, 4> feedback;  ///< Feedback returned per slot.
     bool fail_send = false;  ///< Make send_state fail.
     std::atomic<int> sends {0};  ///< Successful send_state calls, readable from other threads.
     std::function<void(unsigned)> on_open;  ///< Called inside open(), without the backend lock held.
+    std::function<void(unsigned)> on_disable;  ///< Called inside set_enabled(false), without the backend lock held.
   };
 
   /**
@@ -67,7 +72,24 @@ namespace {
 
     bool set_enabled(unsigned slot, bool enabled) override {
       (enabled ? world_->enable_calls : world_->disable_calls)[slot]++;
+      if (!enabled && world_->on_disable) {
+        world_->on_disable(slot);
+      }
+      if (!enabled && world_->veto_disable[slot]) {
+        return false;
+      }
       world_->enabled[slot] = enabled;
+      world_->unplugged[slot] = false;
+      return true;
+    }
+
+    bool unplug(unsigned slot) override {
+      world_->unplug_calls[slot]++;
+      if (!world_->unplug_works || !world_->enabled[slot] || world_->unplugged[slot]) {
+        return false;
+      }
+      world_->unplugged[slot] = true;
+      world_->open[slot] = false;
       return true;
     }
 
@@ -75,7 +97,7 @@ namespace {
       if (world_->on_open) {
         world_->on_open(slot);
       }
-      if (!world_->enabled[slot] || world_->open_attempts_before_success[slot]-- > 0) {
+      if (!world_->enabled[slot] || world_->unplugged[slot] || world_->open_attempts_before_success[slot]-- > 0) {
         return false;
       }
       world_->open[slot] = true;
@@ -176,7 +198,7 @@ TEST(GameLinkPad, UnavailableWithoutDriver) {
 }
 
 /**
- * @brief Pads left enabled by a previous run are disabled at start.
+ * @brief Pads left enabled by a previous run are unplugged and disabled by the worker, not during startup.
  */
 TEST(GameLinkPad, DisablesLeftoverPads) {
   fixture_t f;
@@ -184,10 +206,31 @@ TEST(GameLinkPad, DisablesLeftoverPads) {
   f.world->exists[3] = false;
   f.start();
   EXPECT_TRUE(f.backend->available());
+  EXPECT_EQ(f.world->disable_calls[0], 0);  // A vetoed disable takes seconds: startup must not wait for it.
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->unplug_calls[0], 1);
   EXPECT_EQ(f.world->disable_calls[0], 1);
+  EXPECT_EQ(f.world->unplug_calls[1], 0);
   EXPECT_EQ(f.world->disable_calls[1], 0);
   EXPECT_EQ(f.world->disable_calls[2], 1);
   EXPECT_FALSE(f.world->enabled[0]);
+  EXPECT_FALSE(f.world->enabled[2]);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->disable_calls[0], 1);
+}
+
+/**
+ * @brief A leftover pad whose disable is vetoed is still turned off at start, by unplugging it.
+ */
+TEST(GameLinkPad, UnplugsLeftoverPadWhenDisableIsVetoed) {
+  fixture_t f;
+  f.world->enabled[1] = true;
+  f.world->veto_disable[1] = true;
+  f.start();
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->unplugged[1]);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->disable_calls[1], 1);  // Gone from Steam already: no further attempts.
 }
 
 /**
@@ -332,10 +375,92 @@ TEST(GameLinkPad, FreeReleasesSlot) {
   EXPECT_EQ(f.world->sent[0].back(), pad::host_state_t {});
   EXPECT_TRUE(f.world->enabled[0]);
   f.backend->poll_once();
+  EXPECT_EQ(f.world->unplug_calls[0], 1);
   EXPECT_FALSE(f.world->enabled[0]);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->disable_calls[0], 1);
 
   f.backend->free(4);  // Already free: nothing happens.
   EXPECT_EQ(f.world->close_calls[0], 1);
+}
+
+/**
+ * @brief While Steam vetoes the disable, the freed pad is unplugged, never retried, and comes back on the next alloc.
+ */
+TEST(GameLinkPad, FreeUnplugsWhenDisableIsVetoed) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(0), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  f.world->veto_disable[0] = true;
+
+  f.backend->free(0);
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->unplugged[0]);
+  EXPECT_FALSE(f.world->open[0]);
+  for (int i = 0; i < 5; ++i) {
+    f.backend->poll_once();
+  }
+  // Every vetoed attempt made Steam drop and re-add the pad, so it must not repeat.
+  EXPECT_EQ(f.world->disable_calls[0], 1);
+
+  ASSERT_EQ(f.alloc(1), 0);
+  EXPECT_EQ(f.backend->slot_of(1), 0u);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->enable_calls[0], 2);  // Restarts the unplugged node.
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->open[0]);
+}
+
+/**
+ * @brief When neither unplug nor disable works, the worker waits before trying again instead of every pass.
+ */
+TEST(GameLinkPad, BacksOffWhenPadCannotBeTurnedOff) {
+  fixture_t f;
+  f.world->unplug_works = false;
+  f.start();
+  ASSERT_EQ(f.alloc(0), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  f.world->veto_disable[0] = true;
+
+  f.backend->free(0);
+  for (int i = 0; i < 5; ++i) {
+    f.backend->poll_once();
+  }
+  EXPECT_EQ(f.world->disable_calls[0], 1);
+  EXPECT_EQ(f.world->unplug_calls[0], 1);
+  EXPECT_TRUE(f.world->enabled[0]);
+
+  // The pad is still up, so a new controller can take it straight away.
+  ASSERT_EQ(f.alloc(1), 0);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->enable_calls[0], 1);
+  EXPECT_TRUE(f.world->open[0]);
+}
+
+/**
+ * @brief A controller that takes the slot while its node is being disabled gets the node enabled again.
+ */
+TEST(GameLinkPad, AllocDuringDisableReenables) {
+  fixture_t f;
+  f.world->unplug_works = false;
+  f.start();
+  ASSERT_EQ(f.alloc(0), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  f.backend->free(0);
+  f.world->on_disable = [&f](unsigned) {
+    f.world->on_disable = nullptr;
+    ASSERT_EQ(f.alloc(1), 0);
+  };
+  f.backend->poll_once();
+  EXPECT_FALSE(f.world->enabled[0]);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->enable_calls[0], 2);
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->open[0]);
 }
 
 /**
@@ -450,6 +575,7 @@ TEST(GameLinkPad, DestructorCleansUp) {
   f.backend->poll_once();
   f.backend.reset();
   EXPECT_EQ(f.world->close_calls[0], 1);
+  EXPECT_EQ(f.world->unplug_calls[0], 1);
   EXPECT_FALSE(f.world->enabled[0]);
   EXPECT_FALSE(f.world->enabled[1]);
 }
@@ -479,6 +605,9 @@ TEST(GameLinkPad, DeviceOpsOnMissingSlot) {
   if (!ops->node_exists(3)) {
     EXPECT_FALSE(ops->node_enabled(3));
     EXPECT_FALSE(ops->set_enabled(3, true));
+  }
+  if (!ops->node_enabled(3)) {
+    EXPECT_FALSE(ops->unplug(3));  // No HID collection to send the request to.
   }
   EXPECT_FALSE(ops->send_state(3, {}));
   EXPECT_FALSE(ops->read_feedback(3));

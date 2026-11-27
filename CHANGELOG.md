@@ -5,6 +5,16 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### GameLink pads turned off when a client leaves
+- Pads of a disconnected client stayed in Steam (battery still shown, also seen from another client), and Windows kept
+  showing "controller disconnected": Steam's web helper keeps Switch pads open and vetoes every disable (Kernel-PnP
+  event 225), and the host retried every ~5 s, each attempt making Steam drop and re-add the pad.
+- The driver takes a new feature report 0xA2 and fails its device, a surprise removal nothing can veto; the host
+  unplugs before disabling, backs off 30 s when neither works, turns off leftover pads in the worker instead of at
+  startup, and restarts failed nodes on enable (`gamelink/driver`, `src/platform/windows/gamelink_pad*`). With
+  `gamepad_driver = gamelink`, a client's pads are freed when its session ends even while an app runs (`src/stream.cpp`).
+- Unit tests for the backend (vetoed disables, backoff, re-alloc during disable) and the 0xA2 report, passing on g1.
+
 ### Start menu and flyouts closed when a stream starts
 - A Start menu left open before g1 slept still covered Big Picture after waking and reconnecting, although Big Picture
   was the foreground window.

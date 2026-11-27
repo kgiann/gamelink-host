@@ -55,6 +55,14 @@ namespace gamelink::pad {
     virtual bool set_enabled(unsigned slot, bool enabled) = 0;
 
     /**
+     * @brief Unplug a slot's pad: its driver fails the device, so Windows surprise-removes it.
+     * @details Unlike a disable, applications holding the pad open cannot veto this.
+     * @param slot The slot.
+     * @return `true` if the driver took the request.
+     */
+    virtual bool unplug(unsigned slot) = 0;
+
+    /**
      * @brief Open the slot's HID collection if it is present.
      * @param slot The slot.
      * @return `true` once open.
@@ -97,10 +105,11 @@ namespace gamelink::pad {
     static constexpr unsigned slot_count = 4;  ///< Pad slots.
     static constexpr std::chrono::milliseconds poll_interval {4};  ///< Worker cadence: opening pads and polling rumble.
     static constexpr std::chrono::seconds open_timeout {5};  ///< How long a pad may take to appear after enabling.
+    static constexpr std::chrono::seconds disable_retry_interval {30};  ///< Wait before retrying a pad that could not be turned off.
 
     /**
      * @brief Start the backend.
-     * @details Disables any pad left enabled by a previous run, then starts the worker.
+     * @details Pads left enabled by a previous run are turned off by the worker, so startup does not wait on them.
      * @param ops Slot operations.
      * @param start_worker Start the worker thread; tests pass `false` and call `poll_once()`.
      */
@@ -148,7 +157,7 @@ namespace gamelink::pad {
     bool has(int nr) const;
 
     /**
-     * @brief Release a gamepad's slot; the worker disables its node.
+     * @brief Release a gamepad's slot; the worker unplugs the pad and disables its node.
      * @param nr The global index.
      */
     void free(int nr);
@@ -207,9 +216,18 @@ namespace gamelink::pad {
       bool timeout_logged = false;  ///< Open timeout already logged.
       feedback_t last_feedback;  ///< Last feedback forwarded.
       std::uint32_t generation = 0;  ///< Bumped on every alloc and free, to spot stale worker results.
+      std::chrono::steady_clock::time_point disable_retry_at;  ///< No new attempt to turn the pad off before this.
     };
 
+    /**
+     * @brief Send a slot's state to its pad, reopening the pad if the send fails.
+     * @param slot The slot; the caller holds `mutex_`.
+     */
     void send_locked(unsigned slot);
+
+    /**
+     * @brief Run `poll_once()` every `poll_interval` until the backend stops.
+     */
     void worker();
 
     std::unique_ptr<slot_ops_t> ops_;

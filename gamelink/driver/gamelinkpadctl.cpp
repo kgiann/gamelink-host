@@ -7,6 +7,7 @@
  *   - `remove`: remove the pad nodes.
  *   - `status`: show each slot's node state and HID path.
  *   - `enable N` / `disable N`: enable or disable one slot.
+ *   - `unplug N`: ask slot N's driver to unplug the pad (feature report 0xA2), as the host does before disabling.
  *   - `test N [percent] [seconds]`: enable slot N, report a discharging battery at `percent`, press
  *     the bottom face button once a second, print rumble feedback, then disable the slot.
  */
@@ -135,7 +136,7 @@ namespace {
  */
 int main(int argc, char **argv) {
   if (argc < 2) {
-    std::printf("usage: gamelinkpadctl install|remove|status|enable N|disable N|test N [percent] [seconds]\n");
+    std::printf("usage: gamelinkpadctl install|remove|status|enable N|disable N|unplug N|test N [percent] [seconds]\n");
     return 2;
   }
   const std::string command = argv[1];
@@ -172,6 +173,9 @@ int main(int argc, char **argv) {
   }
   if (command == "enable" || command == "disable") {
     return report(command.c_str(), win::set_node_enabled(slot, command == "enable"));
+  }
+  if (command == "unplug") {
+    return report("unplug", win::unplug_node(slot));
   }
   if (command == "test") {
     const unsigned percent = argc > 3 ? static_cast<unsigned>(std::strtoul(argv[3], nullptr, 10)) : 40;

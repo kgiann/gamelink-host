@@ -136,9 +136,14 @@ How it works:
 - Each pad is a root device node `ROOT\GAMELINKPAD\0000`-`0003` with the compatible ID `GAMELINKPAD\BTHENUM`. SDL only
   looks for the substring `BTHENUM`, and no Windows INF matches this ID, so driver ranking cannot pick the inbox
   Bluetooth HID driver instead.
-- The host enables a slot's node when a client controller arrives and disables it when it leaves, so idle pads are
-  not in Steam's list. A pad appears about 35 ms after enabling. The host sends state with vendor feature report 0xA0
-  and polls rumble from 0xA1 every 4 ms. At startup it disables any pad a crash left enabled.
+- The host enables a slot's node when a client controller arrives and turns it off when the controller leaves or its
+  client disconnects, so idle pads are not in Steam's list. A pad appears about 35 ms after enabling. The host sends
+  state with vendor feature report 0xA0 and polls rumble from 0xA1 every 4 ms. At startup it turns off any pad a crash
+  left enabled.
+- Turning a pad off is an unplug, then a disable. Steam's web helper keeps every Switch pad open and vetoes a plain
+  disable (Kernel-PnP event 225), and each vetoed attempt made Steam drop and re-add the pad. So the host first sends
+  feature report 0xA2, and the driver fails its device (`WdfDeviceSetFailed`): Windows surprise-removes the pad, as
+  when a Bluetooth pad goes out of range, and nothing can veto that. The next enable restarts a node left failed.
 - Up to four pads. A fifth controller, or any controller while the driver is missing, falls through to libvirtualhid
   and then ViGEm as with `gamepad_driver = all`, so the libvirtualhid path stays usable.
 - Gyro and accelerometer are requested from the client at 100 Hz. Touchpad events are dropped (the Pro Controller has
@@ -177,6 +182,7 @@ Windows takes the new package. Existing nodes pick it up when they are next enab
 
 - `status` lists the nodes.
 - `enable N` and `disable N` switch a node.
+- `unplug N` sends the unplug request (0xA2) to an enabled pad.
 - `test N 40 60` enables slot N for 60 s with a 40 % discharging battery and presses B once a second.
 
 `Steam\logs\controller.txt` shows a GameLink pad as `SDL Mapping for 57e/2009: 0500…`. The leading `0500` is SDL's

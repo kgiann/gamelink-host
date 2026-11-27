@@ -2316,6 +2316,10 @@ namespace stream {
       // Reset input on session stop to avoid stuck repeated keys
       BOOST_LOG(debug) << "Resetting Input..."sv;
       input::reset(session.input);
+      // GameLink: a client's pads leave with it, so Steam does not keep listing controllers nobody holds.
+      if (config::input.gamepad_driver == config::GAMEPAD_DRIVER_GAMELINK) {
+        input::terminate_gamepads(session.input_session_id);
+      }
 
       // If this is the last session, invoke the platform callbacks
       if (--running_sessions == 0) {
