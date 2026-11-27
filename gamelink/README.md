@@ -1,7 +1,9 @@
 # gamelink-host
 
 GameLink's fork of [LizardByte/Sunshine](https://github.com/LizardByte/Sunshine). GameLink-specific files live under
-`gamelink/`, so rebasing on upstream stays simple. `master` tracks upstream; work happens on `gamelink/*` branches.
+`gamelink/`, so rebasing on upstream stays simple. `master` mirrors upstream and is only ever fast-forwarded from it; `main` is the GameLink branch and the fork's default.
+Feature work goes on short-lived `gamelink/*` branches cut from `main`. To take upstream changes, fast-forward `master`
+(`git fetch upstream && git branch -f master upstream/master`), then merge `master` into `main`.
 Changes are never proposed upstream: `upstream` is pull-only.
 
 ## Building on the Windows host (g1)

@@ -1,4 +1,4 @@
-[gamelink]
+[main]
 - [ ] Plan v2 (https://claude.ai/artifact/NhRoCMHutoXNtSzQmybxzZ, tab "Plan v2")
   - [ ] Phase 0: run the fork on g1 in place of stock Sunshine, with the current `libvirtualhid` driver
   - [ ] Phase 1: native stream shell (cursor out of the capture, taskbar hidden, Steam focused, sleep on disconnect, `/serverinfo` tag)

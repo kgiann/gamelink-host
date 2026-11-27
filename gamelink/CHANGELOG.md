@@ -3,7 +3,12 @@
 GameLink's changes on top of upstream Sunshine, newest first. Each entry says what was wrong or missing, what
 changed (with the files or identifiers involved), and how it was checked. Upstream's own changes are not listed here.
 
-## [gamelink]
+## [main]
+
+### `main` is the GameLink branch
+- GameLink work had no home branch: `master` mirrored upstream and everything else was a `gamelink/*` branch.
+- `main` now holds GameLink and is the fork's default branch on GitHub; `master` tracks `upstream/master` and is only
+  fast-forwarded. Feature work goes on `gamelink/*` branches cut from `main`. `gamelink/README.md` says how to update.
 
 ### Build scripts for the Windows host
 - The fork had no way to build on g1 from the Mac.
