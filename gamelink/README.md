@@ -49,9 +49,9 @@ crash `test_sunshine`; skip them with
 
 ## Changelog and to-do
 
-`gamelink/CHANGELOG.md` records GameLink's changes on top of upstream, newest first: add an entry with every change
-(what was wrong or missing, what changed with the files or identifiers involved, how it was checked).
-`gamelink/TODO.md` is the to-do list; it is maintained by hand, so tick items off but do not restructure it.
+`CHANGELOG.md` at the repository root records GameLink's changes on top of upstream, newest first. Keep it short: an
+entry only for important changes (what was wrong or missing, what changed, how it was checked), no housekeeping.
+`TODO.md` is the to-do list; it is maintained by hand, so tick items off but do not restructure it.
 
 ## Stream shell options
 
