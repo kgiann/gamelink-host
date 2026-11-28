@@ -31,7 +31,8 @@ foreach ($store in 'Cert:\LocalMachine\Root', 'Cert:\LocalMachine\TrustedPublish
 "certificate trusted"
 
 & pnputil.exe /add-driver (Join-Path $PackageDir 'gamelinkpad.inf') /install
-if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 259) { throw "pnputil /add-driver failed ($LASTEXITCODE)" }
+# 259: nothing to install; 3010: installed, a node that was in use takes the new driver when it is next enabled.
+if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 259 -and $LASTEXITCODE -ne 3010) { throw "pnputil /add-driver failed ($LASTEXITCODE)" }
 
 & $Ctl install
 if ($LASTEXITCODE -ne 0) { throw "gamelinkpadctl install failed ($LASTEXITCODE)" }
