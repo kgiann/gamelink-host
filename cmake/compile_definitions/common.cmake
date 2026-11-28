@@ -153,6 +153,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/file_handler.h"
         "${CMAKE_SOURCE_DIR}/src/gamelink/actions.cpp"
         "${CMAKE_SOURCE_DIR}/src/gamelink/actions.h"
+        "${CMAKE_SOURCE_DIR}/src/gamelink/appinfo.cpp"
+        "${CMAKE_SOURCE_DIR}/src/gamelink/appinfo.h"
         "${CMAKE_SOURCE_DIR}/src/gamelink/steam.cpp"
         "${CMAKE_SOURCE_DIR}/src/gamelink/steam.h"
         "${CMAKE_SOURCE_DIR}/src/gamelink/stream_shell.cpp"

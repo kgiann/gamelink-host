@@ -392,7 +392,12 @@ Steam login or Web API key. The Steam folder is `SteamPath` in the user's `Softw
   `art` (the kinds the art endpoint has, comma-separated). Newest played first, then by name. A game counts when its
   `steamapps\appmanifest_<id>.acf` in any library of `steamapps\libraryfolders.vdf` says it is fully installed and its
   install folder exists. Steamworks Common Redistributables, the Steam Linux Runtimes, Proton and SteamVR are left out.
-  Read fresh on each request.
+  Read fresh on each request. Optional, when Steam has them: `logo_pinned` (`BottomLeft`, `UpperLeft`, `CenterCenter`,
+  `UpperCenter`, `BottomCenter`), `logo_width_pct` and `logo_height_pct` (the logo box in percent of the hero image),
+  Steam's default logo placement (`common > library_assets > logo_position`), as text exactly as Steam stores it. They
+  come from the binary `appcache\appinfo.vdf` (versions 28 and 29; `src/gamelink/appinfo.*`), parsed once and again
+  when the file changes; any other version or a broken file leaves them out. A position the user changed in Steam is
+  not read.
 - `GET /gamelink/steam/art?appid=<id>&kind=<kind>`: the image bytes with `Content-Type` `image/jpeg` or `image/png`;
   errors are XML. Kinds: `portrait` (2:3 cover, 300x450 on g1: `library_600x900_2x`, `library_600x900`, `library_capsule`),
   `header` (`header`, `library_header`), `hero` (`library_hero`), `logo` (`logo.png`), `icon` (32x32). They come from

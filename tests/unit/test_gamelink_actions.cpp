@@ -1038,6 +1038,15 @@ TEST_F(GameLinkActionsTest, SteamLibraryListsInstalledGamesForAllowedClients) {
   EXPECT_EQ(library.content_type, "application/xml");
   EXPECT_NE(library.body.find("<root status_code=\"200\"><app><id>367520</id><name>Hollow Knight</name><last_played>1795853465</last_played><state>ready</state><running>0</running><art>portrait</art></app>"), std::string::npos) << library.body;
   EXPECT_NE(library.body.find("<app><id>3240220</id><name>Grand Theft Auto V Enhanced</name><last_played>1795846793</last_played><state>update</state><running>1</running><art/></app>"), std::string::npos) << library.body;
+
+  // With Steam's app info cache, games carry the logo position Steam stores for them.
+  std::filesystem::copy_file(std::filesystem::path {SUNSHINE_SOURCE_DIR} / "tests" / "fixtures" / "gamelink" / "steam" / "appinfo.vdf", steam_root_ / "appcache" / "appinfo.vdf");
+  std::filesystem::create_directories(steam_root_ / "steamapps" / "common" / "RetroArch");
+  std::ofstream {steam_root_ / "steamapps" / "appmanifest_1118310.acf"} << R"("AppState" { "appid" "1118310" "name" "RetroArch" "StateFlags" "4" "installdir" "RetroArch" })";
+  const auto logos = service->steam_library(apple_tv_);
+  EXPECT_NE(logos.body.find("<art>portrait</art><logo_pinned>BottomLeft</logo_pinned><logo_width_pct>50.16704805491991</logo_width_pct><logo_height_pct>95.44072969473842</logo_height_pct></app>"), std::string::npos) << logos.body;
+  EXPECT_NE(logos.body.find("<art/><logo_pinned>UpperLeft</logo_pinned><logo_width_pct>36.4</logo_width_pct><logo_height_pct>100</logo_height_pct></app>"), std::string::npos) << logos.body;
+  EXPECT_NE(logos.body.find("<name>RetroArch</name><last_played>0</last_played><state>ready</state><running>0</running><art/><logo_pinned>BottomLeft</logo_pinned></app>"), std::string::npos) << logos.body;
 }
 
 TEST_F(GameLinkActionsTest, SteamArtServesCachedImages) {

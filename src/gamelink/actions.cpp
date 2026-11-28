@@ -21,6 +21,7 @@
 
 // local includes
 #include "src/gamelink/actions.h"
+#include "src/gamelink/appinfo.h"
 #include "src/gamelink/steam.h"
 #include "src/gamelink/stream_shell.h"
 #include "src/logging.h"
@@ -893,6 +894,7 @@ namespace gamelink::actions {
       return error_response(503, "Steam is not installed for the console user"sv);
     }
     const auto running = backend_->steam_app().id;
+    const auto logos = steam::cached_logo_positions(root);
     boost::property_tree::ptree tree;
     auto &apps = tree.put_child("root", {});
     for (const auto &game : steam::scan_library(root)) {
@@ -903,6 +905,15 @@ namespace gamelink::actions {
       app.put("state", game.needs_update ? "update"s : "ready"s);
       app.put("running", game.id == running ? 1 : 0);
       app.put("art", steam::art_list(game.art));
+      if (const auto logo = logos->find(game.id); logo != logos->end()) {
+        app.put("logo_pinned", logo->second.pinned);
+        if (!logo->second.width_pct.empty()) {
+          app.put("logo_width_pct", logo->second.width_pct);
+        }
+        if (!logo->second.height_pct.empty()) {
+          app.put("logo_height_pct", logo->second.height_pct);
+        }
+      }
       apps.add_child("app", app);
     }
     return xml_response(tree, 200);
