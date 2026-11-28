@@ -58,6 +58,8 @@ namespace gamelink::actions {
     quit_game,  ///< Close the running game, killing it after a timeout.
     focus_steam,  ///< Bring Steam Big Picture to the front.
     close_window,  ///< Close the window in front, as Alt+F4 does.
+    steam_library,  ///< Read the installed Steam library and its artwork.
+    steam_launch,  ///< Start an installed Steam game.
     count  ///< Number of actions; not an action.
   };
 
@@ -426,6 +428,35 @@ namespace gamelink::actions {
      * @return `true` if a window was asked to close.
      */
     virtual bool close_foreground_window() = 0;
+
+    /**
+     * @brief The console user's Steam installation folder.
+     *
+     * @return The folder, or an empty path if Steam is not installed for that user.
+     */
+    virtual std::filesystem::path steam_root() = 0;
+
+    /**
+     * @brief Whether the console user's Steam client is running.
+     *
+     * @return `true` if `steam.exe` is running for that user.
+     */
+    virtual bool steam_running() = 0;
+
+    /**
+     * @brief Whether Big Picture is the window in front.
+     *
+     * @return `true` if it is.
+     */
+    virtual bool big_picture_in_front() = 0;
+
+    /**
+     * @brief Ask Steam to start an app (`steam://rungameid/<id>`), starting Steam first if needed.
+     *
+     * @param app_id App ID.
+     * @return `true` if Steam was asked.
+     */
+    virtual bool launch_steam_app(std::uint32_t app_id) = 0;
   };
 
   /**
@@ -444,6 +475,10 @@ namespace gamelink::actions {
     void terminate(const process_id_t &process) override;
     bool show_big_picture() override;
     bool close_foreground_window() override;
+    std::filesystem::path steam_root() override;
+    bool steam_running() override;
+    bool big_picture_in_front() override;
+    bool launch_steam_app(std::uint32_t app_id) override;
   };
 
   /**
@@ -460,6 +495,7 @@ namespace gamelink::actions {
     idle,  ///< Not running.
     closing,  ///< The game was asked to close; waiting for it to exit.
     killing,  ///< The game did not close in time and was killed; waiting for it to exit.
+    launching,  ///< The game is gone; waiting for Steam to notice before starting the next one.
   };
 
   /**
@@ -492,6 +528,9 @@ namespace gamelink::actions {
   /**
    * @brief The quit_game state machine: close the game, wait, kill what is left, wait, bring Big Picture back.
    *
+   * When started with a game to launch afterwards (switching games), it waits instead for Steam to stop reporting
+   * the old game, then starts the new one rather than bringing Big Picture back.
+   *
    * Driven by start() and tick() with explicit times, so it can be tested without threads or a desktop.
    */
   class quit_machine_t {
@@ -507,17 +546,19 @@ namespace gamelink::actions {
      * @param backend Desktop operations.
      * @param close_timeout How long to wait for the game to close before killing it.
      * @param kill_timeout How long to wait for killed processes to exit.
+     * @param launch_wait Longest wait for Steam to stop reporting the old game before launching the next one.
      */
-    quit_machine_t(backend_t &backend, std::chrono::milliseconds close_timeout, std::chrono::milliseconds kill_timeout = std::chrono::seconds {3});
+    quit_machine_t(backend_t &backend, std::chrono::milliseconds close_timeout, std::chrono::milliseconds kill_timeout = std::chrono::seconds {3}, std::chrono::milliseconds launch_wait = std::chrono::seconds {15});
 
     /**
      * @brief Start quitting the game.
      *
      * @param now Current time.
+     * @param launch_after Steam app to start once the game is gone, or 0 to bring Big Picture back instead.
      * @return `false` if a run is already in progress; otherwise `true`, also when there is no game to quit (the
-     *         result is then quit_result_e::no_game and the machine stays idle).
+     *         result is then quit_result_e::no_game, and the machine stays idle unless it has a game to launch).
      */
-    bool start(clock_t::time_point now);
+    bool start(clock_t::time_point now, std::uint32_t launch_after = 0);
 
     /**
      * @brief Advance the state machine.
@@ -541,6 +582,13 @@ namespace gamelink::actions {
      */
     quit_result_e result() const;
 
+    /**
+     * @brief Steam app the current run starts once the game is gone.
+     *
+     * @return App ID, or 0 when none.
+     */
+    std::uint32_t launch_app() const;
+
   private:
     /**
      * @brief The processes quit_game would close now.
@@ -555,19 +603,29 @@ namespace gamelink::actions {
     void prune();
 
     /**
-     * @brief End the run with a result, and bring Big Picture back unless there was no game.
+     * @brief End the run with a result: wait to launch the next game if there is one and the quit worked, else bring
+     *        Big Picture back unless there was no game.
      *
      * @param result Result.
+     * @param now Current time.
      */
-    void finish(quit_result_e result);
+    void finish(quit_result_e result, clock_t::time_point now);
+
+    /**
+     * @brief Start the next game and go idle.
+     */
+    void launch();
 
     backend_t &backend_;  ///< Desktop operations.
     std::chrono::milliseconds close_timeout_;  ///< Wait before killing.
     std::chrono::milliseconds kill_timeout_;  ///< Wait after killing.
+    std::chrono::milliseconds launch_wait_;  ///< Longest wait for Steam before launching.
     quit_state_e state_ = quit_state_e::idle;  ///< Current state.
     quit_result_e result_ = quit_result_e::none;  ///< Last result.
     clock_t::time_point deadline_;  ///< When the current wait ends.
     std::vector<process_id_t> targets_;  ///< Processes still to exit.
+    std::uint32_t launch_app_ = 0;  ///< App to start after the quit, 0 for none.
+    std::uint32_t quit_app_ = 0;  ///< App Steam reported as running when the run started.
   };
 
   /**
@@ -617,8 +675,9 @@ namespace gamelink::actions {
    * @brief Answer to an actions API request: an XML document in the GameStream style.
    */
   struct response_t {
-    int status_code = 200;  ///< Value of the root's `status_code` attribute.
-    std::string body;  ///< XML document.
+    int status_code = 200;  ///< Value of the root's `status_code` attribute, or the outcome of a binary answer.
+    std::string body;  ///< XML document, or the bytes of an image.
+    std::string content_type = "application/xml";  ///< Media type of the body.
   };
 
   /**
@@ -692,6 +751,34 @@ namespace gamelink::actions {
     response_t action(const client_t &client, const std::optional<std::string> &id);
 
     /**
+     * @brief Answer `/gamelink/steam/library`: the installed games.
+     *
+     * @param client Requesting client.
+     * @return The answer.
+     */
+    response_t steam_library(const client_t &client);
+
+    /**
+     * @brief Answer `/gamelink/steam/art?appid=&kind=`: an image from Steam's library cache.
+     *
+     * @param client Requesting client.
+     * @param app_id Value of the `appid` argument; nothing when it is missing.
+     * @param kind Value of the `kind` argument; nothing when it is missing.
+     * @return The image, or an XML error.
+     */
+    response_t steam_art(const client_t &client, const std::optional<std::string> &app_id, const std::optional<std::string> &kind);
+
+    /**
+     * @brief Answer `/gamelink/steam/launch?appid=&replace=`: start an installed game in the current session.
+     *
+     * @param client Requesting client.
+     * @param app_id Value of the `appid` argument; nothing when it is missing.
+     * @param replace Whether to quit another running game first (`replace=1`), which also needs `quit_game`.
+     * @return The answer.
+     */
+    response_t steam_launch(const client_t &client, const std::optional<std::string> &app_id, bool replace);
+
+    /**
      * @brief Current quit state, for tests and the status report.
      *
      * @return State.
@@ -720,9 +807,10 @@ namespace gamelink::actions {
     /**
      * @brief Start a quit run and the worker that drives it.
      *
+     * @param launch_after Steam app to start once the game is gone, or 0.
      * @return `false` if one is already running.
      */
-    bool start_quit();
+    bool start_quit(std::uint32_t launch_after = 0);
 
     /**
      * @brief Body of the quit worker thread.
@@ -790,4 +878,32 @@ namespace gamelink::actions {
    * @return The answer; 404 before init().
    */
   response_t handle_action(const client_t &client, const std::optional<std::string> &id);
+
+  /**
+   * @brief Answer `/gamelink/steam/library` with the process-wide service.
+   *
+   * @param client Requesting client.
+   * @return The answer; 404 before init().
+   */
+  response_t handle_steam_library(const client_t &client);
+
+  /**
+   * @brief Answer `/gamelink/steam/art` with the process-wide service.
+   *
+   * @param client Requesting client.
+   * @param app_id Value of the `appid` argument; nothing when it is missing.
+   * @param kind Value of the `kind` argument; nothing when it is missing.
+   * @return The answer; 404 before init().
+   */
+  response_t handle_steam_art(const client_t &client, const std::optional<std::string> &app_id, const std::optional<std::string> &kind);
+
+  /**
+   * @brief Answer `/gamelink/steam/launch` with the process-wide service.
+   *
+   * @param client Requesting client.
+   * @param app_id Value of the `appid` argument; nothing when it is missing.
+   * @param replace Whether to quit another running game first.
+   * @return The answer; 404 before init().
+   */
+  response_t handle_steam_launch(const client_t &client, const std::optional<std::string> &app_id, bool replace);
 }  // namespace gamelink::actions

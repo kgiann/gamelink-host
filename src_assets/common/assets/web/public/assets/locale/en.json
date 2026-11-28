@@ -522,7 +522,7 @@
     "wan_encryption_mode_desc": "This determines when encryption will be used when streaming over the Internet. Encryption can reduce streaming performance, particularly on less powerful hosts and clients.",
     "gamelink_section_actions": "Host actions (Windows)",
     "gamelink_actions": "Let paired clients control the host",
-    "gamelink_actions_desc": "Let the GameLink app sleep this PC, cancel a pending sleep, force-quit the game, bring Big Picture back or close the window in front. Which client may do what is set in gamelink_permissions.json next to gamelink.conf; a client not listed there may do nothing.",
+    "gamelink_actions_desc": "Let the GameLink app sleep this PC, cancel a pending sleep, force-quit the game, bring Big Picture back, close the window in front, browse the installed Steam games and start one. Which client may do what is set in gamelink_permissions.json next to gamelink.conf; a client not listed there may do nothing.",
     "gamelink_quit_timeout": "Force-quit timeout (seconds)",
     "gamelink_quit_timeout_desc": "How long a force-quit waits for the game to close before killing it, from 1 to 300 seconds."
   },

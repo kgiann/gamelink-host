@@ -5,6 +5,17 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Steam library, artwork and game launch for the client
+- A client could quit the game but not see or start another one: the only app is Big Picture, and the host had no
+  view of the Steam library.
+- New `/gamelink/steam/library`, `/gamelink/steam/art` and `/gamelink/steam/launch` (with `replace=1` to switch games)
+  on the actions API, gated by the `steam_library` and `steam_launch` permissions; `/gamelink/status` gains
+  `steam_running` and `big_picture`. Read from Steam's own files, no Steam login (`src/gamelink/steam.*`,
+  `src/gamelink/actions.*`).
+- Unit tests with manifests shaped like g1's, built and run on g1; library, artwork, status and the error answers
+  checked against the deployed host on g1, as were launching Hollow Knight and switching to RetroArch
+  (`replace=1`: closed in 1 s, RetroArch in front 7 s after the request).
+
 ### GameLink pad back after a client reconnects
 - After a disconnect where Steam vetoed the pad's disable, the next stream's pad never appeared ("did not appear
   within 5 s"): the unplugged node stays up with its pad gone, and enabling it again does nothing. And when a killed

@@ -312,7 +312,7 @@ TEST(GameLinkShellFeaturesTest, GlobalFeaturesFollowTheActiveConfig) {
   gamelink::vdisplay::config = original_vdisplay;
 }
 
-TEST(GameLinkShellFeaturesTest, GlobalFeaturesListTheActionsApiWhenEnabled) {
+TEST(GameLinkShellFeaturesTest, GlobalFeaturesListTheActionsApiAndSteamWhenEnabled) {
   const auto original_options = gamelink::shell::config;
   const auto original_actions = gamelink::actions::config;
   const auto original_vdisplay = gamelink::vdisplay::config;
@@ -320,9 +320,9 @@ TEST(GameLinkShellFeaturesTest, GlobalFeaturesListTheActionsApiWhenEnabled) {
   gamelink::actions::config.enabled = true;
   gamelink::vdisplay::config = {};
 #ifdef _WIN32
-  EXPECT_EQ(gamelink::shell::features(), "cursor,actions");
+  EXPECT_EQ(gamelink::shell::features(), "cursor,actions,steam");
   gamelink::shell::config = {};
-  EXPECT_EQ(gamelink::shell::features(), "actions");
+  EXPECT_EQ(gamelink::shell::features(), "actions,steam");
 #else
   EXPECT_EQ(gamelink::shell::features(), "cursor");
 #endif

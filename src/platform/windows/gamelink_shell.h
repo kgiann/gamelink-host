@@ -218,4 +218,28 @@ namespace gamelink::shell::windows::desktop {
    * @return Name, or an empty string if unknown.
    */
   std::wstring steam_app_name(std::uint32_t app_id);
+
+  /**
+   * @brief Whether Big Picture is the window in front. Call inside run().
+   *
+   * @return `true` if it is.
+   */
+  bool big_picture_in_front();
+
+  /**
+   * @brief The console user's Steam folder: `SteamPath` in their Steam registry key, else the machine-wide
+   *        `InstallPath`.
+   *
+   * @return The folder, or an empty string if neither is set.
+   */
+  std::wstring steam_path();
+
+  /**
+   * @brief Process ID of the console user's Steam client (`ActiveProcess\pid` in their Steam registry key).
+   *
+   * Steam leaves the value behind when it exits, so check that the process is still Steam.
+   *
+   * @return The process ID, 0 when unknown.
+   */
+  std::uint32_t steam_pid();
 }  // namespace gamelink::shell::windows::desktop

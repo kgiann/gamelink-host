@@ -250,7 +250,9 @@ when the last one disconnects. `gamelink/README.md` describes how each one works
         <td>Description</td>
         <td colspan="2">
             Windows only: let paired clients sleep the host, cancel a pending sleep, force-quit the game, bring Big Picture
-            back or close the window in front, as allowed per client in `gamelink_permissions.json`.
+            back, close the window in front, list the installed Steam games with their artwork and start or switch to
+            one, as allowed per client in `gamelink_permissions.json`. It also switches games: a launch that replaces a
+            running game waits up to `gamelink_quit_timeout` for it to close.
         </td>
     </tr>
     <tr>

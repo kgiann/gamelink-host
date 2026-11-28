@@ -45,6 +45,12 @@ namespace {
     bool big_picture_result = true;  ///< Value of show_big_picture().
     int close_window = 0;  ///< close_foreground_window() calls.
     bool close_window_result = true;  ///< Value of close_foreground_window().
+    std::filesystem::path steam_root;  ///< Value of steam_root().
+    bool steam_running = false;  ///< Value of steam_running().
+    bool big_picture_in_front = false;  ///< Value of big_picture_in_front().
+    std::vector<std::uint32_t> launched;  ///< App IDs passed to launch_steam_app().
+    bool launch_result = true;  ///< Value of launch_steam_app().
+    std::uint32_t app_pid = 0;  ///< Process whose exit makes Steam stop reporting the app; 0 to keep reporting it.
   };
 
   /**
@@ -84,6 +90,10 @@ namespace {
 
     actions::steam_app_t steam_app() override {
       std::lock_guard lock {desktop_->mutex};
+      // Steam stops reporting the game once its processes are gone.
+      if (desktop_->app_pid != 0 && !desktop_->alive.contains(desktop_->app_pid)) {
+        desktop_->app = {};
+      }
       return desktop_->app;
     }
 
@@ -128,6 +138,27 @@ namespace {
       std::lock_guard lock {desktop_->mutex};
       ++desktop_->close_window;
       return desktop_->close_window_result;
+    }
+
+    std::filesystem::path steam_root() override {
+      std::lock_guard lock {desktop_->mutex};
+      return desktop_->steam_root;
+    }
+
+    bool steam_running() override {
+      std::lock_guard lock {desktop_->mutex};
+      return desktop_->steam_running;
+    }
+
+    bool big_picture_in_front() override {
+      std::lock_guard lock {desktop_->mutex};
+      return desktop_->big_picture_in_front;
+    }
+
+    bool launch_steam_app(std::uint32_t app_id) override {
+      std::lock_guard lock {desktop_->mutex};
+      desktop_->launched.push_back(app_id);
+      return desktop_->launch_result;
     }
 
   private:
@@ -250,6 +281,27 @@ namespace {
      */
     void TearDown() override {
       std::filesystem::remove(permissions_file_);
+      std::error_code ec;
+      std::filesystem::remove_all(steam_root_, ec);
+    }
+
+    /**
+     * @brief Create a Steam folder with Hollow Knight (with a portrait) and GTA V installed, and point the fake
+     *        backend at it.
+     */
+    void make_steam() {
+      steam_root_ = std::filesystem::temp_directory_path() / "sunshine_test_gamelink_actions_steam";  // NOSONAR(cpp:S5443): safe for tests
+      std::filesystem::remove_all(steam_root_);
+      const auto apps = steam_root_ / "steamapps";
+      std::filesystem::create_directories(apps / "common" / "Hollow Knight");
+      std::filesystem::create_directories(apps / "common" / "GTA");
+      std::ofstream {apps / "appmanifest_367520.acf"} << R"("AppState" { "appid" "367520" "name" "Hollow Knight" "StateFlags" "4" "installdir" "Hollow Knight" "LastPlayed" "1795853465" })";
+      std::ofstream {apps / "appmanifest_3240220.acf"} << R"("AppState" { "appid" "3240220" "name" "Grand Theft Auto V Enhanced" "StateFlags" "6" "installdir" "GTA" "LastPlayed" "1795846793" })";
+      const auto cache = steam_root_ / "appcache" / "librarycache" / "367520";
+      std::filesystem::create_directories(cache);
+      std::ofstream {cache / "library_600x900.jpg", std::ios::binary} << "JPEGDATA";
+      std::lock_guard lock {desktop_->mutex};
+      desktop_->steam_root = steam_root_;
     }
 
     /**
@@ -283,6 +335,7 @@ namespace {
     }
 
     std::filesystem::path permissions_file_;  ///< Temporary permissions file.
+    std::filesystem::path steam_root_;  ///< Temporary Steam folder from make_steam(), if any.
     std::shared_ptr<desktop_t> desktop_;  ///< Fake desktop.
     std::shared_ptr<sleep_state_t> sleep_;  ///< Fake sleep state.
     actions::client_t apple_tv_ {"GameLink - Apple TV", "11111111-1111-1111-1111-111111111111"};  ///< A client with every permission.
@@ -362,13 +415,14 @@ TEST(GameLinkActionsNamesTest, EveryActionHasANameThatParsesBack) {
 TEST(GameLinkActionsNamesTest, PermissionListFollowsActionOrder) {
   EXPECT_EQ(actions::permission_list(0), "");
   EXPECT_EQ(actions::permission_list(actions::bit(actions::action_e::sleep) | actions::bit(actions::action_e::status)), "status,sleep");
-  EXPECT_EQ(actions::permission_list(actions::all_permissions), "status,sleep,cancel_sleep,quit_game,focus_steam,close_window");
+  EXPECT_EQ(actions::permission_list(actions::all_permissions), "status,sleep,cancel_sleep,quit_game,focus_steam,close_window,steam_library,steam_launch");
 }
 
 TEST(GameLinkActionsNamesTest, QuitStatesAndResultsHaveNames) {
   EXPECT_EQ(actions::quit_state_name(actions::quit_state_e::idle), "idle");
   EXPECT_EQ(actions::quit_state_name(actions::quit_state_e::closing), "closing");
   EXPECT_EQ(actions::quit_state_name(actions::quit_state_e::killing), "killing");
+  EXPECT_EQ(actions::quit_state_name(actions::quit_state_e::launching), "launching");
   EXPECT_EQ(actions::quit_result_name(actions::quit_result_e::none), "");
   EXPECT_EQ(actions::quit_result_name(actions::quit_result_e::closed), "closed");
   EXPECT_EQ(actions::quit_result_name(actions::quit_result_e::killed), "killed");
@@ -562,6 +616,10 @@ TEST(GameLinkActionsProcessTest, NullBackendSupportsNothing) {
   backend.terminate({1, 1});
   EXPECT_FALSE(backend.show_big_picture());
   EXPECT_FALSE(backend.close_foreground_window());
+  EXPECT_TRUE(backend.steam_root().empty());
+  EXPECT_FALSE(backend.steam_running());
+  EXPECT_FALSE(backend.big_picture_in_front());
+  EXPECT_FALSE(backend.launch_steam_app(367520));
 }
 
 TEST(GameLinkActionsProcessTest, PlatformBackendMatchesPlatformSupport) {
@@ -720,6 +778,8 @@ TEST_F(GameLinkActionsTest, BadRequestsGetClearErrors) {
   EXPECT_EQ(service->action(apple_tv_, ""s).status_code, 400);
   EXPECT_EQ(service->action(apple_tv_, "reboot"s).status_code, 404);
   EXPECT_EQ(service->action(apple_tv_, "status"s).status_code, 400);
+  EXPECT_EQ(service->action(apple_tv_, "steam_library"s).status_code, 400);
+  EXPECT_EQ(service->action(apple_tv_, "steam_launch"s).status_code, 400);
 }
 
 TEST_F(GameLinkActionsTest, SleepIsScheduledShortlyAndCanBeCancelled) {
@@ -809,11 +869,17 @@ TEST_F(GameLinkActionsTest, StatusReportsGameSleepQuitAndClients) {
   EXPECT_EQ(idle.body.find("<sleep_in>"), std::string::npos);
   EXPECT_NE(idle.body.find("<quit_state>idle</quit_state>"), std::string::npos);
   EXPECT_NE(idle.body.find("<clients"), std::string::npos);
+  EXPECT_NE(idle.body.find("<steam_running>0</steam_running>"), std::string::npos);
+  EXPECT_NE(idle.body.find("<big_picture>0</big_picture>"), std::string::npos);
 
   desktop_->app = {3240220, "Grand Theft Auto V Enhanced"};
   desktop_->foreground = {77, true, false, false, "GTA V", "GTA5_Enhanced.exe"};
+  desktop_->steam_running = true;
+  desktop_->big_picture_in_front = true;
   sleep_->pending = 27s;
   auto busy = service->status(iphone_, {"GameLink - Apple TV", "iPhone - GameLink"});
+  EXPECT_NE(busy.body.find("<steam_running>1</steam_running>"), std::string::npos);
+  EXPECT_NE(busy.body.find("<big_picture>1</big_picture>"), std::string::npos);
   EXPECT_NE(busy.body.find("<game_running>1</game_running>"), std::string::npos);
   EXPECT_NE(busy.body.find("<steam_app_id>3240220</steam_app_id>"), std::string::npos);
   EXPECT_NE(busy.body.find("<game_name>Grand Theft Auto V Enhanced</game_name>"), std::string::npos);
@@ -848,6 +914,9 @@ TEST_F(GameLinkActionsTest, GlobalFunctionsNeedInitAndFollowTheConfig) {
   EXPECT_EQ(actions::allowed_actions(apple_tv_), "");
   EXPECT_EQ(actions::handle_status(apple_tv_, {}).status_code, 404);
   EXPECT_EQ(actions::handle_action(apple_tv_, "sleep"s).status_code, 404);
+  EXPECT_EQ(actions::handle_steam_library(apple_tv_).status_code, 404);
+  EXPECT_EQ(actions::handle_steam_art(apple_tv_, "1"s, "icon"s).status_code, 404);
+  EXPECT_EQ(actions::handle_steam_launch(apple_tv_, "1"s, false).status_code, 404);
 
   write_permissions(R"({"clients": {"GameLink - Apple TV": ["status", "close_window"]}})");
   actions::config = {false, 10s};
@@ -868,11 +937,176 @@ TEST_F(GameLinkActionsTest, GlobalFunctionsNeedInitAndFollowTheConfig) {
     EXPECT_EQ(actions::allowed_actions(other_), "");
     // Only the status and a refused action: nothing here touches the desktop.
     EXPECT_EQ(actions::handle_action(other_, "close_window"s).status_code, 403);
+    EXPECT_EQ(actions::handle_steam_library(other_).status_code, 403);
+    EXPECT_EQ(actions::handle_steam_art(other_, "1"s, "icon"s).status_code, 403);
+    EXPECT_EQ(actions::handle_steam_launch(other_, "1"s, false).status_code, 403);
 #else
+    EXPECT_EQ(actions::handle_steam_library(apple_tv_).status_code, 503);
     EXPECT_FALSE(actions::enabled());
     EXPECT_EQ(actions::handle_status(apple_tv_, {}).status_code, 503);
 #endif
   }
   EXPECT_FALSE(actions::enabled());
   actions::config = original;
+}
+
+TEST_F(GameLinkActionsTest, SwitchingLaunchesTheNextGameOnceSteamLetsGoOfTheOld) {
+  start_game();
+  desktop_->app = {3240220, "Grand Theft Auto V Enhanced"};
+  desktop_->app_pid = 2001;
+  fake_backend_t backend {desktop_};
+  actions::quit_machine_t machine {backend, 10s, 3s, 15s};
+  const auto t0 = actions::quit_machine_t::clock_t::now();
+
+  ASSERT_TRUE(machine.start(t0, 367520));
+  EXPECT_EQ(machine.launch_app(), 367520u);
+  EXPECT_EQ(machine.state(), actions::quit_state_e::closing);
+  // The game closed; Steam still reports it for a moment.
+  desktop_->app_pid = 0;
+  EXPECT_TRUE(machine.tick(t0 + 250ms));
+  EXPECT_EQ(machine.state(), actions::quit_state_e::launching);
+  EXPECT_EQ(machine.result(), actions::quit_result_e::closed);
+  EXPECT_TRUE(machine.tick(t0 + 500ms));
+  EXPECT_TRUE(desktop_->launched.empty());
+
+  desktop_->app = {};
+  EXPECT_FALSE(machine.tick(t0 + 750ms));
+  EXPECT_EQ(machine.state(), actions::quit_state_e::idle);
+  EXPECT_EQ(desktop_->launched, (std::vector<std::uint32_t> {367520}));
+  EXPECT_EQ(desktop_->big_picture, 0);
+  EXPECT_EQ(machine.launch_app(), 0u);
+}
+
+TEST_F(GameLinkActionsTest, SwitchingLaunchesAnywayWhenSteamNeverLetsGo) {
+  start_game();
+  desktop_->app = {3240220, "Grand Theft Auto V Enhanced"};
+  fake_backend_t backend {desktop_};
+  actions::quit_machine_t machine {backend, 10s, 3s, 15s};
+  const auto t0 = actions::quit_machine_t::clock_t::now();
+
+  ASSERT_TRUE(machine.start(t0, 367520));
+  EXPECT_TRUE(machine.tick(t0 + 250ms));
+  EXPECT_EQ(machine.state(), actions::quit_state_e::launching);
+  EXPECT_TRUE(machine.tick(t0 + 10s));
+  EXPECT_FALSE(machine.tick(t0 + 16s));
+  EXPECT_EQ(desktop_->launched, (std::vector<std::uint32_t> {367520}));
+
+  // A failed launch brings Big Picture back instead.
+  start_game();
+  desktop_->launch_result = false;
+  ASSERT_TRUE(machine.start(t0 + 20s, 367520));
+  EXPECT_TRUE(machine.tick(t0 + 40s));
+  EXPECT_FALSE(machine.tick(t0 + 60s));
+  EXPECT_EQ(machine.state(), actions::quit_state_e::idle);
+  EXPECT_EQ(desktop_->big_picture, 1);
+}
+
+TEST_F(GameLinkActionsTest, SwitchingWithNoGameLaunchesAtOnceAndAFailedQuitLaunchesNothing) {
+  fake_backend_t backend {desktop_};
+  actions::quit_machine_t machine {backend, 1s, 1s, 15s};
+  const auto t0 = actions::quit_machine_t::clock_t::now();
+
+  ASSERT_TRUE(machine.start(t0, 367520));
+  EXPECT_EQ(machine.result(), actions::quit_result_e::no_game);
+  EXPECT_EQ(machine.state(), actions::quit_state_e::launching);
+  EXPECT_FALSE(machine.tick(t0));
+  EXPECT_EQ(desktop_->launched, (std::vector<std::uint32_t> {367520}));
+
+  start_game();
+  desktop_->ignore_close = {2001};
+  desktop_->ignore_kill = {2001};
+  ASSERT_TRUE(machine.start(t0 + 1s, 1817070));
+  EXPECT_TRUE(machine.tick(t0 + 2s));
+  EXPECT_FALSE(machine.tick(t0 + 4s));
+  EXPECT_EQ(machine.result(), actions::quit_result_e::failed);
+  EXPECT_EQ(machine.state(), actions::quit_state_e::idle);
+  EXPECT_EQ(machine.launch_app(), 0u);
+  EXPECT_EQ(desktop_->launched, (std::vector<std::uint32_t> {367520}));
+  EXPECT_EQ(desktop_->big_picture, 1);
+}
+
+TEST_F(GameLinkActionsTest, SteamLibraryListsInstalledGamesForAllowedClients) {
+  write_permissions(standard_permissions);
+  auto service = make_service();
+  EXPECT_EQ(service->steam_library(iphone_).status_code, 403);
+  EXPECT_EQ(service->steam_library(apple_tv_).status_code, 503);  // no Steam folder
+
+  make_steam();
+  desktop_->app = {3240220, "Grand Theft Auto V Enhanced"};
+  const auto library = service->steam_library(apple_tv_);
+  EXPECT_EQ(library.status_code, 200);
+  EXPECT_EQ(library.content_type, "application/xml");
+  EXPECT_NE(library.body.find("<root status_code=\"200\"><app><id>367520</id><name>Hollow Knight</name><last_played>1795853465</last_played><state>ready</state><running>0</running><art>portrait</art></app>"), std::string::npos) << library.body;
+  EXPECT_NE(library.body.find("<app><id>3240220</id><name>Grand Theft Auto V Enhanced</name><last_played>1795846793</last_played><state>update</state><running>1</running><art/></app>"), std::string::npos) << library.body;
+}
+
+TEST_F(GameLinkActionsTest, SteamArtServesCachedImages) {
+  write_permissions(standard_permissions);
+  auto service = make_service();
+  EXPECT_EQ(service->steam_art(iphone_, "367520"s, "portrait"s).status_code, 403);
+  EXPECT_EQ(service->steam_art(apple_tv_, "367520"s, "portrait"s).status_code, 404);  // no Steam folder
+  make_steam();
+
+  const auto image = service->steam_art(apple_tv_, "367520"s, "portrait"s);
+  EXPECT_EQ(image.status_code, 200);
+  EXPECT_EQ(image.content_type, "image/jpeg");
+  EXPECT_EQ(image.body, "JPEGDATA");
+
+  EXPECT_EQ(service->steam_art(apple_tv_, "367520"s, "hero"s).status_code, 404);
+  EXPECT_EQ(service->steam_art(apple_tv_, std::nullopt, "hero"s).status_code, 400);
+  EXPECT_EQ(service->steam_art(apple_tv_, "..\\367520"s, "hero"s).status_code, 400);
+  EXPECT_EQ(service->steam_art(apple_tv_, "367520"s, std::nullopt).status_code, 400);
+  EXPECT_EQ(service->steam_art(apple_tv_, "367520"s, "../../steam.exe"s).status_code, 400);
+}
+
+TEST_F(GameLinkActionsTest, SteamLaunchStartsInstalledGamesOnly) {
+  write_permissions(standard_permissions);
+  auto service = make_service();
+  EXPECT_EQ(service->steam_launch(iphone_, "367520"s, false).status_code, 403);
+  EXPECT_EQ(service->steam_launch(apple_tv_, std::nullopt, false).status_code, 400);
+  EXPECT_EQ(service->steam_launch(apple_tv_, "0"s, false).status_code, 400);
+  EXPECT_EQ(service->steam_launch(apple_tv_, "367520"s, false).status_code, 503);  // no Steam folder
+  make_steam();
+  EXPECT_EQ(service->steam_launch(apple_tv_, "1817070"s, false).status_code, 404);
+
+  const auto started = service->steam_launch(apple_tv_, "367520"s, false);
+  EXPECT_EQ(started.status_code, 200);
+  EXPECT_NE(started.body.find("<action>steam_launch</action><result>started</result><steam_app_id>367520</steam_app_id><game_name>Hollow Knight</game_name>"), std::string::npos) << started.body;
+  EXPECT_EQ(desktop_->launched, (std::vector<std::uint32_t> {367520}));
+
+  desktop_->app = {367520, "Hollow Knight"};
+  EXPECT_NE(service->steam_launch(apple_tv_, "367520"s, false).body.find("<result>already_running</result>"), std::string::npos);
+  EXPECT_EQ(desktop_->launched.size(), 1u);
+
+  desktop_->app = {};
+  desktop_->launch_result = false;
+  EXPECT_EQ(service->steam_launch(apple_tv_, "367520"s, false).status_code, 500);
+}
+
+TEST_F(GameLinkActionsTest, SteamLaunchOverAnotherGameNeedsReplaceAndQuitGame) {
+  write_permissions(R"({"clients": {"GameLink - Apple TV": ["all"], "iPhone - GameLink": ["steam_launch"]}})");
+  make_steam();
+  start_game();
+  desktop_->app = {3240220, "Grand Theft Auto V Enhanced"};
+  desktop_->app_pid = 2001;
+  auto service = make_service({true, 1s});
+
+  const auto refused = service->steam_launch(apple_tv_, "367520"s, false);
+  EXPECT_EQ(refused.status_code, 409);
+  EXPECT_NE(refused.body.find("status_message=\"Another game is running\""), std::string::npos) << refused.body;
+  EXPECT_NE(refused.body.find("<steam_app_id>3240220</steam_app_id><game_name>Grand Theft Auto V Enhanced</game_name>"), std::string::npos);
+  EXPECT_EQ(service->steam_launch(iphone_, "367520"s, true).status_code, 403);
+  EXPECT_TRUE(desktop_->closed.empty());
+
+  const auto switching = service->steam_launch(apple_tv_, "367520"s, true);
+  EXPECT_EQ(switching.status_code, 200);
+  EXPECT_NE(switching.body.find("<result>switching</result>"), std::string::npos) << switching.body;
+  EXPECT_EQ(service->steam_launch(apple_tv_, "367520"s, true).status_code, 409);
+  EXPECT_EQ(service->action(apple_tv_, "quit_game"s).status_code, 409);
+
+  ASSERT_TRUE(service->wait_quit_idle(10s));
+  EXPECT_EQ(desktop_->closed, (std::vector<std::uint32_t> {2000, 2001}));
+  EXPECT_EQ(desktop_->launched, (std::vector<std::uint32_t> {367520}));
+  EXPECT_EQ(desktop_->big_picture, 0);
+  EXPECT_NE(service->status(apple_tv_, {}).body.find("<quit_result>closed</quit_result>"), std::string::npos);
 }

@@ -1322,6 +1322,36 @@ namespace nvhttp {
     response->close_connection_after_response = true;
   }
 
+  /**
+   * @brief GameLink: answer a Steam library request (`/gamelink/steam/library`, `/art` or `/launch`).
+   *
+   * @param response HTTP response object to populate.
+   * @param request HTTP request data from the client.
+   */
+  void gamelink_steam_request(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+    const auto client = gamelink_client(request);
+    auto args = request->parse_query_string();
+    const auto arg = [&args](const std::string &name) {
+      const auto it = args.find(name);
+      return it == args.end() ? std::nullopt : std::optional {it->second};
+    };
+    gamelink::actions::response_t answer;
+    if (client.uuid.empty()) {
+      answer = gamelink::actions::error_response(401, "Unknown client"sv);
+    } else if (request->path == "/gamelink/steam/library"sv) {
+      answer = gamelink::actions::handle_steam_library(client);
+    } else if (request->path == "/gamelink/steam/art"sv) {
+      answer = gamelink::actions::handle_steam_art(client, arg("appid"), arg("kind"));
+    } else {
+      answer = gamelink::actions::handle_steam_launch(client, arg("appid"), arg("replace") == "1"s);
+    }
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", answer.content_type);
+    response->write(SimpleWeb::StatusCode::success_ok, answer.body, headers);
+    response->close_connection_after_response = true;
+  }
+
   template<class T>
   void serverinfo(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
     print_req<T>(request);
@@ -1831,6 +1861,7 @@ namespace nvhttp {
     https_server.resource["^/cancel$"]["GET"] = cancel;
     https_server.resource["^/gamelink/status$"]["GET"] = gamelink_actions_request;
     https_server.resource["^/gamelink/action$"]["GET"] = gamelink_actions_request;
+    https_server.resource["^/gamelink/steam/(library|art|launch)$"]["GET"] = gamelink_steam_request;
 
     https_server.config.reuse_address = true;
     https_server.config.address = net::get_bind_address(address_family);

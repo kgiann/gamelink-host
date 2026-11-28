@@ -1,0 +1,25 @@
+"AppState"
+{
+	"appid"		"367520"
+	"Universe"		"1"
+	"LauncherPath"		"C:\\Program Files (x86)\\Steam\\steam.exe"
+	"name"		"Hollow Knight"
+	"StateFlags"		"4"
+	"installdir"		"Hollow Knight"
+	"LastUpdated"		"1787666395"
+	"LastPlayed"		"1795853465"
+	"SizeOnDisk"		"5231995691"
+	"buildid"		"22529139"
+	"InstalledDepots"
+	{
+		"367521"
+		{
+			"manifest"		"257781644874438846"
+			"size"		"5231995691"
+		}
+	}
+	"UserConfig"
+	{
+		"language"		"english"
+	}
+}

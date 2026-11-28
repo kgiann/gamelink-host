@@ -8,6 +8,7 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <vector>
@@ -20,7 +21,9 @@
 
 // local includes
 #include "src/gamelink/actions.h"
+#include "src/gamelink/steam.h"
 #include "src/logging.h"
+#include "src/platform/common.h"
 #include "src/platform/windows/gamelink_shell.h"
 #include "src/platform/windows/utf_utils.h"
 
@@ -64,6 +67,18 @@ namespace gamelink::actions {
         return nullptr;
       }
       return handle;
+    }
+
+    /**
+     * @brief Whether an executable path names Steam's client, `steam.exe`.
+     *
+     * @param path Executable path.
+     * @return `true` for `steam.exe`, any case.
+     */
+    bool file_name_is_steam_exe(std::wstring_view path) {
+      const auto separator = path.find_last_of(L"\\/");
+      const auto name = separator == std::wstring_view::npos ? path : path.substr(separator + 1);
+      return _wcsicmp(std::wstring {name}.c_str(), L"steam.exe") == 0;
     }
 
     /**
@@ -202,6 +217,41 @@ namespace gamelink::actions {
           ok = desktop::close_foreground_window();
         });
         return ok;
+      }
+
+      std::filesystem::path steam_root() override {
+        return std::filesystem::path {desktop::steam_path()};
+      }
+
+      bool steam_running() override {
+        const auto pid = desktop::steam_pid();
+        if (pid == 0) {
+          return false;
+        }
+        HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+        if (!handle) {
+          return false;
+        }
+        std::array<wchar_t, MAX_PATH> path {};
+        auto size = (DWORD) path.size();
+        // Steam leaves its last PID in the registry; a reused PID is not Steam.
+        const bool steam = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT && QueryFullProcessImageNameW(handle, 0, path.data(), &size) &&
+                           file_name_is_steam_exe({path.data(), size});
+        CloseHandle(handle);
+        return steam;
+      }
+
+      bool big_picture_in_front() override {
+        bool front = false;
+        desktop::run([&front]() {
+          front = desktop::big_picture_in_front();
+        });
+        return front;
+      }
+
+      bool launch_steam_app(std::uint32_t app_id) override {
+        platf::open_url(steam::launch_url(app_id));
+        return true;
       }
     };
   }  // namespace

@@ -315,14 +315,16 @@ virtual display.
 ## Host actions API
 
 `gamelink_actions = enabled` lets paired clients ask the host to **sleep, cancel a pending sleep, force-quit the game,
-bring Big Picture back, close the window in front, and report status**, each allowed per client. Off by default; it and
+bring Big Picture back, close the window in front, report status, list the installed Steam games with their artwork,
+and start or switch to one**, each allowed per client. Off by default; it and
 `gamelink_quit_timeout` are on the web UI's GameLink tab, the permissions file is edited by hand. Code: `src/gamelink/actions.*` (options, permissions, request handling, quit state machine) and
-`src/platform/windows/gamelink_actions.cpp` (processes, windows, Steam); the routes are in `src/nvhttp.cpp`. Windows only.
+`src/platform/windows/gamelink_actions.cpp` (processes, windows, Steam), `src/gamelink/steam.*` (Steam library files and
+artwork); the routes are in `src/nvhttp.cpp`. Windows only.
 
 | Option                  | Default    | Effect                                                                         |
 |-------------------------|------------|--------------------------------------------------------------------------------|
 | `gamelink_actions`      | `disabled` | Serve the endpoints below and advertise them.                                  |
-| `gamelink_quit_timeout` | `10`       | Seconds (1 to 300) `quit_game` waits for the game to close before killing it.  |
+| `gamelink_quit_timeout` | `10`       | Seconds (1 to 300) `quit_game` (and a game switch) waits for the game to close before killing it. |
 
 ### Permissions
 
@@ -349,6 +351,8 @@ file allows nothing; unknown names are logged and ignored.
 | `quit_game`    | Force-quit the game (below), then bring Big Picture to the front.                                     |
 | `focus_steam`  | Bring Big Picture to the front, or ask Steam to open it. Never closes it.                             |
 | `close_window` | Close the window in front as Alt+F4 does (`WM_SYSCOMMAND`/`SC_CLOSE`), unless it is Steam's or the desktop's. |
+| `steam_library`| `/gamelink/steam/library` and `/gamelink/steam/art`                                                    |
+| `steam_launch` | `/gamelink/steam/launch`; replacing a running game also needs `quit_game`                              |
 
 ### Endpoints
 
@@ -358,8 +362,10 @@ unknown client, `403` not allowed, `404` actions off or unknown action, `409` re
 `503` not supported on this host).
 
 - `GET /gamelink/status`: `game_running` (Steam's `RunningAppID`, or a fullscreen non-Steam window in front),
-  `steam_app_id`, `game_name`, `foreground` and `foreground_process` (the window in front), `sleep_pending`,
-  `sleep_in` (seconds, while pending), `quit_state` (`idle`, `closing`, `killing`), `quit_result` (`closed`, `killed`,
+  `steam_app_id`, `game_name`, `foreground` and `foreground_process` (the window in front), `steam_running` (the
+  console user's `steam.exe`, from `ActiveProcess\pid`), `big_picture` (Big Picture is in front), `sleep_pending`,
+  `sleep_in` (seconds, while pending), `quit_state` (`idle`, `closing`, `killing`, `launching` while a game switch
+  waits to start the next game), `quit_result` (`closed`, `killed`,
   `no_game`, `failed`, empty before the first quit; the last run's while one runs), and `clients` with one `client` per
   running stream. Steam updates `RunningAppID` a second or two after a game exits, so poll rather than trust one answer.
 - `GET /gamelink/action?id=<permission>`: answers at once with `action` and `result` (`sleep`: `scheduled` plus
@@ -367,12 +373,43 @@ unknown client, `403` not allowed, `404` actions off or unknown action, `409` re
   `focus_steam`: `done`; `close_window`: `closed`, or 409 when Steam or the desktop is in front).
 
 `/serverinfo` over HTTPS adds `<GameLinkActions>` with the comma-separated permissions of the asking client (empty
-when none or when the API is off), and `GameLinkFeatures` lists `actions`. Over plain HTTP nothing is added, so
+when none or when the API is off), and `GameLinkFeatures` lists `actions` and `steam`. Over plain HTTP nothing is added, so
 unpaired scanners learn nothing about it.
 
 The requesting client is identified by the certificate its own TLS connection verified with (one hook in the HTTPS
 server's handshake records it by peer address and port), not by upstream's last verified certificate, which can be
 another client's when two connect at once.
+
+### Steam library
+
+The Steam endpoints work inside the one "Steam Big Picture" app: `/applist` is unchanged, so other Moonlight clients
+see no difference. They read what Steam keeps on disk for the console user, never Steam's servers, so they need no
+Steam login or Web API key. The Steam folder is `SteamPath` in the user's `Software\Valve\Steam` key (else
+`InstallPath` under `HKLM\SOFTWARE\WOW6432Node\Valve\Steam`).
+
+- `GET /gamelink/steam/library`: one `<app>` per installed game with `id`, `name`, `last_played` (Unix seconds, 0 =
+  never), `state` (`ready`, or `update` when Steam will update it first), `running` (1 for Steam's `RunningAppID`) and
+  `art` (the kinds the art endpoint has, comma-separated). Newest played first, then by name. A game counts when its
+  `steamapps\appmanifest_<id>.acf` in any library of `steamapps\libraryfolders.vdf` says it is fully installed and its
+  install folder exists. Steamworks Common Redistributables, the Steam Linux Runtimes, Proton and SteamVR are left out.
+  Read fresh on each request.
+- `GET /gamelink/steam/art?appid=<id>&kind=<kind>`: the image bytes with `Content-Type` `image/jpeg` or `image/png`;
+  errors are XML. Kinds: `portrait` (2:3 cover, 300x450 on g1: `library_600x900_2x`, `library_600x900`, `library_capsule`),
+  `header` (`header`, `library_header`), `hero` (`library_hero`), `logo` (`logo.png`), `icon` (32x32). They come from
+  `appcache\librarycache\<id>\`, flat or in Steam's hash subfolders, or the old `<id>_<file>` names. Only these fixed
+  names are tried, so nothing in the request becomes a path. Steam caches art for what it has shown, so a game may lack
+  some kinds.
+- `GET /gamelink/steam/launch?appid=<id>[&replace=1]`: starts an installed game (`steam://rungameid/<id>`, through the
+  same URL path the stream shell uses for Big Picture); answers `action`, `result`, `steam_app_id`, `game_name`.
+  `result` is `started`, `already_running` (that game is Steam's running app; nothing happens) or `switching`. With
+  another game running it answers 409 with that game's `steam_app_id` and `game_name`, unless `replace=1` (needs
+  `quit_game` too): then the host force-quits the running game as `quit_game` does, waits up to 15 s for Steam to clear
+  `RunningAppID`, and starts the new one instead of bringing Big Picture back (`quit_state` is `launching` meanwhile).
+  If the old game survives the kill, nothing is started. An app that is not installed answers 404, so a client cannot
+  start installs or purchases. 409 also while a quit runs.
+
+Returning to the library needs nothing new: `quit_game` ends on Big Picture, and `focus_steam` brings it in front of a
+running game.
 
 ### Force-quit
 

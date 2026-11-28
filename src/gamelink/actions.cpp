@@ -21,6 +21,7 @@
 
 // local includes
 #include "src/gamelink/actions.h"
+#include "src/gamelink/steam.h"
 #include "src/gamelink/stream_shell.h"
 #include "src/logging.h"
 
@@ -50,6 +51,8 @@ namespace gamelink::actions {
       "quit_game"sv,
       "focus_steam"sv,
       "close_window"sv,
+      "steam_library"sv,
+      "steam_launch"sv,
     };
 
     /**
@@ -538,6 +541,22 @@ namespace gamelink::actions {
     return false;
   }
 
+  std::filesystem::path null_backend_t::steam_root() {
+    return {};
+  }
+
+  bool null_backend_t::steam_running() {
+    return false;
+  }
+
+  bool null_backend_t::big_picture_in_front() {
+    return false;
+  }
+
+  bool null_backend_t::launch_steam_app(std::uint32_t) {
+    return false;
+  }
+
 #ifndef _WIN32
   std::unique_ptr<backend_t> make_platform_backend() {
     return std::make_unique<null_backend_t>();
@@ -550,6 +569,8 @@ namespace gamelink::actions {
         return "closing"sv;
       case quit_state_e::killing:
         return "killing"sv;
+      case quit_state_e::launching:
+        return "launching"sv;
       case quit_state_e::idle:
         break;
     }
@@ -572,20 +593,26 @@ namespace gamelink::actions {
     return ""sv;
   }
 
-  quit_machine_t::quit_machine_t(backend_t &backend, std::chrono::milliseconds close_timeout, std::chrono::milliseconds kill_timeout):
+  quit_machine_t::quit_machine_t(backend_t &backend, std::chrono::milliseconds close_timeout, std::chrono::milliseconds kill_timeout, std::chrono::milliseconds launch_wait):
       backend_ {backend},
       close_timeout_ {close_timeout},
-      kill_timeout_ {kill_timeout} {
+      kill_timeout_ {kill_timeout},
+      launch_wait_ {launch_wait} {
   }
 
-  bool quit_machine_t::start(clock_t::time_point now) {
+  bool quit_machine_t::start(clock_t::time_point now, std::uint32_t launch_after) {
     if (state_ != quit_state_e::idle) {
       return false;
     }
+    launch_app_ = launch_after;
+    quit_app_ = launch_after != 0 ? backend_.steam_app().id : 0;
     targets_ = select();
     if (targets_.empty()) {
       BOOST_LOG(info) << "GameLink: quit_game found no game to quit"sv;
       result_ = quit_result_e::no_game;
+      if (launch_app_ != 0) {
+        finish(quit_result_e::no_game, now);
+      }
       return true;
     }
     BOOST_LOG(info) << "GameLink: asking "sv << targets_.size() << " game process(es) to close"sv;
@@ -599,10 +626,19 @@ namespace gamelink::actions {
     if (state_ == quit_state_e::idle) {
       return false;
     }
+    if (state_ == quit_state_e::launching) {
+      // Steam clears RunningAppID a second or two after the game exits; launching earlier can be refused.
+      const auto running = backend_.steam_app().id;
+      if ((running == 0 || running != quit_app_) || now >= deadline_) {
+        launch();
+        return false;
+      }
+      return true;
+    }
     prune();
     if (targets_.empty()) {
-      finish(state_ == quit_state_e::closing ? quit_result_e::closed : quit_result_e::killed);
-      return false;
+      finish(state_ == quit_state_e::closing ? quit_result_e::closed : quit_result_e::killed, now);
+      return state_ != quit_state_e::idle;
     }
     if (now < deadline_) {
       return true;
@@ -623,7 +659,7 @@ namespace gamelink::actions {
       return true;
     }
     BOOST_LOG(warning) << "GameLink: "sv << targets_.size() << " game process(es) survived being killed"sv;
-    finish(quit_result_e::failed);
+    finish(quit_result_e::failed, now);
     return false;
   }
 
@@ -633,6 +669,10 @@ namespace gamelink::actions {
 
   quit_result_e quit_machine_t::result() const {
     return result_;
+  }
+
+  std::uint32_t quit_machine_t::launch_app() const {
+    return launch_app_;
   }
 
   std::vector<process_id_t> quit_machine_t::select() {
@@ -647,12 +687,31 @@ namespace gamelink::actions {
     });
   }
 
-  void quit_machine_t::finish(quit_result_e result) {
+  void quit_machine_t::finish(quit_result_e result, clock_t::time_point now) {
     BOOST_LOG(info) << "GameLink: quit_game finished: "sv << quit_result_name(result);
     result_ = result;
-    state_ = quit_state_e::idle;
     targets_.clear();
+    if (launch_app_ != 0 && result != quit_result_e::failed) {
+      state_ = quit_state_e::launching;
+      deadline_ = now + launch_wait_;
+      return;
+    }
+    if (launch_app_ != 0) {
+      BOOST_LOG(warning) << "GameLink: not starting Steam app "sv << launch_app_ << ", the old game is still running"sv;
+      launch_app_ = 0;
+    }
+    state_ = quit_state_e::idle;
     backend_.show_big_picture();
+  }
+
+  void quit_machine_t::launch() {
+    BOOST_LOG(info) << "GameLink: starting Steam app "sv << launch_app_;
+    if (!backend_.launch_steam_app(launch_app_)) {
+      BOOST_LOG(warning) << "GameLink: could not ask Steam to start app "sv << launch_app_;
+      backend_.show_big_picture();
+    }
+    launch_app_ = 0;
+    state_ = quit_state_e::idle;
   }
 
   bool shell_sleep_control_t::request(std::chrono::seconds delay) {
@@ -735,6 +794,8 @@ namespace gamelink::actions {
                                                                                 ""s);
     tree.put("root.foreground", front.title);
     tree.put("root.foreground_process", front.image);
+    tree.put("root.steam_running", backend_->steam_running() ? 1 : 0);
+    tree.put("root.big_picture", backend_->big_picture_in_front() ? 1 : 0);
     tree.put("root.sleep_pending", remaining ? 1 : 0);
     if (remaining) {
       tree.put("root.sleep_in", remaining->count());
@@ -761,6 +822,9 @@ namespace gamelink::actions {
     }
     if (*action == action_e::status) {
       return error_response(400, "Use /gamelink/status for the status"sv);
+    }
+    if (*action == action_e::steam_library || *action == action_e::steam_launch) {
+      return error_response(400, "Use /gamelink/steam/ for the Steam library"sv);
     }
     response_t error;
     if (!allowed(client, *action, error)) {
@@ -809,12 +873,127 @@ namespace gamelink::actions {
         result = "closed"sv;
         break;
       case action_e::status:
+      case action_e::steam_library:
+      case action_e::steam_launch:
       case action_e::count:
         return error_response(404, "Unknown action"sv);
     }
     BOOST_LOG(info) << "GameLink: action "sv << action_name(*action) << " from \""sv << client.name << "\": "sv << result;
     auto tree = action_tree(*action, result);
     return xml_response(tree, 200);
+  }
+
+  response_t service_t::steam_library(const client_t &client) {
+    response_t error;
+    if (!allowed(client, action_e::steam_library, error)) {
+      return error;
+    }
+    const auto root = backend_->steam_root();
+    if (root.empty()) {
+      return error_response(503, "Steam is not installed for the console user"sv);
+    }
+    const auto running = backend_->steam_app().id;
+    boost::property_tree::ptree tree;
+    auto &apps = tree.put_child("root", {});
+    for (const auto &game : steam::scan_library(root)) {
+      boost::property_tree::ptree app;
+      app.put("id", game.id);
+      app.put("name", game.name);
+      app.put("last_played", game.last_played);
+      app.put("state", game.needs_update ? "update"s : "ready"s);
+      app.put("running", game.id == running ? 1 : 0);
+      app.put("art", steam::art_list(game.art));
+      apps.add_child("app", app);
+    }
+    return xml_response(tree, 200);
+  }
+
+  response_t service_t::steam_art(const client_t &client, const std::optional<std::string> &app_id, const std::optional<std::string> &kind) {
+    response_t error;
+    if (!allowed(client, action_e::steam_library, error)) {
+      return error;
+    }
+    const auto id = app_id ? steam::parse_app_id(*app_id) : std::nullopt;
+    if (!id) {
+      return error_response(400, "Missing or invalid appid"sv);
+    }
+    const auto art = kind ? steam::parse_art(*kind) : std::nullopt;
+    if (!art) {
+      return error_response(400, "Missing or invalid kind"sv);
+    }
+    const auto root = backend_->steam_root();
+    const auto file = root.empty() ? std::nullopt : steam::find_art(root, *id, *art);
+    if (!file) {
+      return error_response(404, "Steam has no such image"sv);
+    }
+    std::ifstream in {*file, std::ios::binary};
+    std::string bytes {std::istreambuf_iterator<char> {in}, std::istreambuf_iterator<char> {}};
+    if (!in.good() && !in.eof()) {
+      return error_response(500, "Could not read the image"sv);
+    }
+    return {200, std::move(bytes), std::string {steam::image_content_type(*file)}};
+  }
+
+  response_t service_t::steam_launch(const client_t &client, const std::optional<std::string> &app_id, bool replace) {
+    response_t error;
+    if (!allowed(client, action_e::steam_launch, error)) {
+      return error;
+    }
+    const auto id = app_id ? steam::parse_app_id(*app_id) : std::nullopt;
+    if (!id) {
+      return error_response(400, "Missing or invalid appid"sv);
+    }
+    if (replace && !(permissions_.permissions(client) & bit(action_e::quit_game))) {
+      BOOST_LOG(info) << "GameLink: Steam launch of "sv << *id << " from \""sv << client.name << "\": replace denied"sv;
+      return error_response(403, "This client is not allowed to use quit_game"sv);
+    }
+    const auto root = backend_->steam_root();
+    if (root.empty()) {
+      return error_response(503, "Steam is not installed for the console user"sv);
+    }
+    const auto games = steam::scan_library(root);
+    const auto *game = steam::find_game(games, *id);
+    if (!game) {
+      return error_response(404, "Not an installed Steam game"sv);
+    }
+
+    const auto launch_tree = [&](std::string_view result) {
+      auto tree = boost::property_tree::ptree {};
+      tree.put("root.action", "steam_launch"s);
+      tree.put("root.result", std::string {result});
+      tree.put("root.steam_app_id", *id);
+      tree.put("root.game_name", game->name);
+      BOOST_LOG(info) << "GameLink: Steam launch of "sv << *id << " from \""sv << client.name << "\": "sv << result;
+      return xml_response(tree, 200);
+    };
+
+    std::unique_lock lock {quit_mutex_};
+    if (quit_.state() != quit_state_e::idle) {
+      return error_response(409, "A quit is already running"sv);
+    }
+    lock.unlock();
+
+    const auto running = backend_->steam_app();
+    if (running.id == *id) {
+      return launch_tree("already_running"sv);
+    }
+    if (running.id != 0) {
+      if (!replace) {
+        boost::property_tree::ptree tree;
+        tree.put("root.<xmlattr>.status_message", "Another game is running"s);
+        tree.put("root.steam_app_id", running.id);
+        tree.put("root.game_name", running.name);
+        return xml_response(tree, 409);
+      }
+      if (!start_quit(*id)) {
+        return error_response(409, "A quit is already running"sv);
+      }
+      return launch_tree("switching"sv);
+    }
+    if (!backend_->launch_steam_app(*id)) {
+      return error_response(500, "Could not ask Steam to start the game"sv);
+    }
+    return launch_tree("started"sv);
   }
 
   quit_state_e service_t::quit_state() {
@@ -829,7 +1008,7 @@ namespace gamelink::actions {
     });
   }
 
-  bool service_t::start_quit() {
+  bool service_t::start_quit(std::uint32_t launch_after) {
     std::thread finished;
     {
       std::lock_guard lock {quit_mutex_};
@@ -847,7 +1026,7 @@ namespace gamelink::actions {
     if (quit_.state() != quit_state_e::idle || quit_thread_.joinable() || quit_stop_) {
       return false;
     }
-    quit_.start(quit_machine_t::clock_t::now());
+    quit_.start(quit_machine_t::clock_t::now(), launch_after);
     if (quit_.state() != quit_state_e::idle) {
       quit_thread_ = std::thread {[this]() {
         quit_worker();
@@ -902,6 +1081,27 @@ namespace gamelink::actions {
   response_t handle_action(const client_t &client, const std::optional<std::string> &id) {
     if (auto service = current()) {
       return service->action(client, id);
+    }
+    return error_response(404, "GameLink actions are disabled"sv);
+  }
+
+  response_t handle_steam_library(const client_t &client) {
+    if (auto service = current()) {
+      return service->steam_library(client);
+    }
+    return error_response(404, "GameLink actions are disabled"sv);
+  }
+
+  response_t handle_steam_art(const client_t &client, const std::optional<std::string> &app_id, const std::optional<std::string> &kind) {
+    if (auto service = current()) {
+      return service->steam_art(client, app_id, kind);
+    }
+    return error_response(404, "GameLink actions are disabled"sv);
+  }
+
+  response_t handle_steam_launch(const client_t &client, const std::optional<std::string> &app_id, bool replace) {
+    if (auto service = current()) {
+      return service->steam_launch(client, app_id, replace);
     }
     return error_response(404, "GameLink actions are disabled"sv);
   }

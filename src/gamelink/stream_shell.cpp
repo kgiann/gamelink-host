@@ -143,7 +143,7 @@ namespace gamelink::shell {
       result += result.empty() ? "virtual_display"sv : ",virtual_display"sv;
     }
     if (actions::config.enabled && platform_supported()) {
-      result += result.empty() ? "actions"sv : ",actions"sv;
+      result += result.empty() ? "actions,steam"sv : ",actions,steam"sv;
     }
     return result;
   }

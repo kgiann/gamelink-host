@@ -1282,4 +1282,38 @@ namespace gamelink::shell::windows::desktop {
     }
     return {name.data()};
   }
+
+  bool big_picture_in_front() {
+    HWND big_picture = find_big_picture();
+    return big_picture && big_picture == GetForegroundWindow();
+  }
+
+  std::wstring steam_path() {
+    std::array<wchar_t, MAX_PATH> path {};
+    if (const auto key = console_user_steam_key(); !key.empty()) {
+      DWORD size = (DWORD) (path.size() * sizeof(wchar_t));
+      if (RegGetValueW(HKEY_USERS, key.c_str(), L"SteamPath", RRF_RT_REG_SZ, nullptr, path.data(), &size) == ERROR_SUCCESS && path[0] != L'\0') {
+        return {path.data()};
+      }
+    }
+    DWORD size = (DWORD) (path.size() * sizeof(wchar_t));
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Valve\\Steam", L"InstallPath", RRF_RT_REG_SZ, nullptr, path.data(), &size) == ERROR_SUCCESS) {
+      return {path.data()};
+    }
+    return {};
+  }
+
+  std::uint32_t steam_pid() {
+    const auto key = console_user_steam_key();
+    if (key.empty()) {
+      return 0;
+    }
+    DWORD pid = 0;
+    DWORD size = sizeof(pid);
+    const auto process_key = key + L"\\ActiveProcess";
+    if (RegGetValueW(HKEY_USERS, process_key.c_str(), L"pid", RRF_RT_REG_DWORD, nullptr, &pid, &size) != ERROR_SUCCESS) {
+      return 0;
+    }
+    return pid;
+  }
 }  // namespace gamelink::shell::windows::desktop
