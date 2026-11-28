@@ -46,9 +46,12 @@ Run the unit tests too with `--tests` (turns on `BUILD_TESTS` in g1's build dire
 afterwards), or a subset with `--filter=GameLink*`. Over SSH there is no desktop, and the display and encoder tests
 crash `test_sunshine`; skip them with
 `--filter=-PlatformTestSuite.*:EncoderVariants/*:*Encoder*:*Display*:*Capture*`. The tests create real virtual pads,
-keyboards and mice on g1 and switch its default audio device, so `--tests` refuses to run them while the installed host
-is streaming (`/serverinfo` reports `SUNSHINE_SERVER_BUSY`; exit code 3). Pass `--tests-while-streaming` to run them
-anyway, and do not start `test_sunshine.exe` by hand during a stream.
+keyboards and mice on g1 and switch its default audio device, so `--tests` refuses to run them while a client is
+connected to the installed host (exit code 3). `/serverinfo` alone can't tell: it reports `SUNSHINE_SERVER_BUSY`
+whenever the Big Picture app session is open, client or not. So when it is busy, the script counts the
+`CLIENT CONNECTED`, `CLIENT DISCONNECTED` and `Ping Timeout` lines in `C:\Program Files\GameLink\config\gamelink.log`
+(or `GAMELINK_LOG`), and refuses if a client is left or the log can't be read. Pass `--tests-while-streaming` to run
+them anyway, and do not start `test_sunshine.exe` by hand during a stream.
 
 ## Changelog and to-do
 
