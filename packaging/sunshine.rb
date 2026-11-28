@@ -353,7 +353,7 @@ class Sunshine < Formula
     boost_test_fixtures.each do |fixture|
       (test_runtime/Pathname.new(fixture).dirname).install "build/tests/#{fixture}"
     end
-    test_runtime.install "sunshine.png"
+    (test_runtime/"gamelink/icons").install "gamelink/icons/gamelink.png"
     (test_runtime/"tests/unit").install "tests/unit/test_video.cpp"
 
     if OS.linux?
@@ -497,7 +497,7 @@ class Sunshine < Formula
         assert_path_exists test_runtime/"scripts/macos_build.sh" if OS.mac?
         assert_path_exists test_runtime/"src/config.cpp"
         assert_path_exists test_runtime/"src_assets/common/assets/web/public/assets/locale/en.json"
-        assert_path_exists test_runtime/"test_assets/web/images/logo-sunshine.svg"
+        assert_path_exists test_runtime/"test_assets/web/images/gamelink-tray.svg"
         assert_path_exists test_runtime/"tests/unit/test_video.cpp"
         if OS.linux?
           assert_path_exists test_runtime/"tests/scripts/test_additional_install.sh"

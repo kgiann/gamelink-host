@@ -103,7 +103,7 @@ jobs:
 
           # variables
           DESKTOP_FILE="${DESKTOP_FILE:-${APP_ID}.desktop}"
-          ICON_FILE="${ICON_FILE:-sunshine.png}"
+          ICON_FILE="${ICON_FILE:-gamelink/icons/gamelink.png}"
           LINUXDEPLOY_GH="https://github.com/linuxdeploy/linuxdeploy"
 
           # AppImage

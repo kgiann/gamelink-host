@@ -9,7 +9,7 @@ else()
             MACOSX_BUNDLE_BUNDLE_NAME "${CMAKE_PROJECT_NAME}"
             MACOSX_BUNDLE_GUI_IDENTIFIER "${PROJECT_FQDN}"
             MACOSX_BUNDLE_INFO_PLIST "${APPLE_PLIST_FILE}"
-            MACOSX_BUNDLE_ICON_FILE "sunshine.icns"
+            MACOSX_BUNDLE_ICON_FILE "gamelink.icns"
             MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
             MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
 
@@ -20,8 +20,8 @@ else()
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${_bundle_resources_dir}"
             COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_BINARY_DIR}/assets" "${_bundle_resources_dir}/assets"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                    "${PROJECT_SOURCE_DIR}/src_assets/macos/build/sunshine.icns"
-                    "${_bundle_resources_dir}/sunshine.icns"
+                    "${PROJECT_SOURCE_DIR}/gamelink/icons/gamelink.icns"
+                    "${_bundle_resources_dir}/gamelink.icns"
             VERBATIM)
 endif()
 

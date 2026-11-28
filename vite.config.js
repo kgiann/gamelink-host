@@ -1,12 +1,10 @@
 import fs from 'node:fs';
 import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import { codecovVitePlugin } from "@codecov/vite-plugin";
 import vue from '@vitejs/plugin-vue'
 import process from 'node:process'
 
-const projectRoot = fileURLToPath(new URL('.', import.meta.url));
 let assetsSrcPath = 'src_assets/common/assets/web';
 let assetsDstPath = 'build/assets/web';
 
@@ -36,12 +34,6 @@ else {
 const emitTrayIconsPlugin = {
     name: 'emit-tray-icons',
     buildStart() {
-        this.emitFile({
-            type: 'asset',
-            fileName: 'images/logo-sunshine.svg',
-            source: fs.readFileSync(resolve(projectRoot, 'sunshine.svg')),
-        });
-
         const virtualHidIcon = process.env.SUNSHINE_LIBVIRTUALHID_ICON;
         if ((process.platform === 'win32' || process.platform === 'darwin') && virtualHidIcon) {
             this.emitFile({

@@ -13,6 +13,7 @@
 #endif
 
 // standard includes
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -21,6 +22,7 @@
 #include <future>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 
@@ -329,6 +331,21 @@ TEST_F(SystemTrayTest, UpdatesAreIgnoredBeforeInitialization) {
   EXPECT_EQ(system_tray::end_tray(), 0);
 }
 
+TEST_F(SystemTrayTest, UsesGameLinkTrayIcons) {
+  const auto &tray_data = system_tray::tray_data_for_testing();
+  const std::array<std::string_view, 4> expected {
+    "gamelink-tray.svg",
+    "gamelink-tray-locked.svg",
+    "gamelink-tray-playing.svg",
+    "gamelink-tray-pausing.svg",
+  };
+  for (std::size_t index = 0; index < expected.size(); ++index) {
+    ASSERT_NE(tray_data.allIconPaths[index], nullptr);
+    const std::filesystem::path path {tray_data.allIconPaths[index]};
+    EXPECT_EQ(path.filename().string(), expected[index]) << path.string();
+  }
+}
+
   #ifdef __APPLE__
 TEST_F(SystemTrayTest, LeftClickUsesNativeMacOSMenu) {
   const auto &tray_data = system_tray::tray_data_for_testing();
@@ -347,11 +364,18 @@ TEST_F(SystemTrayTest, ResolvesDevelopmentTrayIconsFromExecutableDirectory) {
   EXPECT_EQ(system_tray::resource_path_for_testing(nullptr), nullptr);
   EXPECT_EQ(system_tray::resource_path_for_testing(""), nullptr);
 
-  const auto *sunshine_icon = system_tray::resource_path_for_testing("test_assets/web/images/logo-sunshine.svg");
-  ASSERT_NE(sunshine_icon, nullptr);
-  EXPECT_TRUE(std::filesystem::path {sunshine_icon}.is_absolute());
-  EXPECT_TRUE(std::filesystem::exists(sunshine_icon));
-  EXPECT_EQ(system_tray::resource_path_for_testing("test_assets/web/images/logo-sunshine.svg"), sunshine_icon);
+  const auto *tray_icon = system_tray::resource_path_for_testing("test_assets/web/images/gamelink-tray.svg");
+  ASSERT_NE(tray_icon, nullptr);
+  EXPECT_TRUE(std::filesystem::path {tray_icon}.is_absolute());
+  EXPECT_TRUE(std::filesystem::exists(tray_icon));
+  EXPECT_EQ(system_tray::resource_path_for_testing("test_assets/web/images/gamelink-tray.svg"), tray_icon);
+
+  for (const auto *name : {"gamelink-tray-locked.svg", "gamelink-tray-playing.svg", "gamelink-tray-pausing.svg"}) {
+    const auto relative_path = std::format("test_assets/web/images/{}", name);
+    const auto *state_icon = system_tray::resource_path_for_testing(relative_path.c_str());
+    ASSERT_NE(state_icon, nullptr) << name;
+    EXPECT_TRUE(std::filesystem::exists(state_icon)) << name;
+  }
 
   const auto *virtualhid_icon = system_tray::resource_path_for_testing("test_assets/web/images/logo-libvirtualhid.svg");
   ASSERT_NE(virtualhid_icon, nullptr);

@@ -51,7 +51,7 @@ include_directories(SYSTEM "${vigemclient_SOURCE_DIR}/include")
 
 # sunshine icon
 if(NOT DEFINED SUNSHINE_ICON_PATH)
-    set(SUNSHINE_ICON_PATH "${CMAKE_SOURCE_DIR}/sunshine.ico")
+    set(SUNSHINE_ICON_PATH "${CMAKE_SOURCE_DIR}/gamelink/icons/gamelink.ico")
 endif()
 
 # Create a separate object library for the RC file with minimal includes

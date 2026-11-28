@@ -68,6 +68,20 @@ describe('GameLink branding', () => {
     expect(index).not.toContain('sunshine.ico')
   })
 
+  it('ships only the GameLink tray icons as public images', () => {
+    const images = readdirSync(resolve(webRoot, 'public/images')).sort()
+
+    expect(images).toEqual([
+      'gamelink-tray-locked.svg',
+      'gamelink-tray-pausing.svg',
+      'gamelink-tray-playing.svg',
+      'gamelink-tray.svg',
+    ])
+    for (const tray of images.filter(name => name.endsWith('.svg'))) {
+      expect(readFileSync(resolve(webRoot, 'public/images', tray), 'utf8')).toContain('data:image/png;base64,')
+    }
+  })
+
   it('loads the GameLink colours after the upstream theme', () => {
     const init = readFileSync(resolve(webRoot, 'init.js'), 'utf8')
     const css = readFileSync(resolve(webRoot, 'gamelink.css'), 'utf8')

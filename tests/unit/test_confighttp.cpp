@@ -1250,7 +1250,7 @@ TEST_F(ConfigHttpTest, BrowserRouteFallsBackToSpaEntry) {
 
 // Test: server-owned route prefixes retain 404 behavior instead of returning the SPA
 TEST_F(ConfigHttpTest, ServerResourcePrefixesDoNotFallBackToSpaEntry) {
-  for (const std::string_view path : {"/api", "/api/unknown", "/assets", "/assets/missing.js", "/images", "/images/missing.png"}) {
+  for (const std::string_view path : {"/api", "/api/unknown", "/assets", "/assets/missing.js", "/images", "/images/missing.png", "/images/sunshine.ico", "/images/logo-sunshine-45.png"}) {
     const auto response = client->request("GET", std::string {path});
     EXPECT_EQ(response->status_code, "404 Not Found") << path;
   }

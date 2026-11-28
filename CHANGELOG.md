@@ -5,6 +5,16 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### GameLink icons in place of Sunshine's
+- The host still carried Sunshine's icons: the exe and installer icon, the tray icon and its playing, pausing and
+  pairing states, the packaging icons for Linux and macOS, two old image routes, and many unused copies.
+- New icons made from the client's app icon by `gamelink/icons/make-icons.sh`: `gamelink.ico` (exe and installer),
+  `gamelink.png`, `gamelink.svg` and `gamelink.icns` (CPack, Linux, macOS, README) and `gamelink-tray*.svg` with a
+  green play, amber pause or red lock badge (`src/system_tray.cpp`). Every Sunshine image file is gone, as are the
+  `/images/sunshine.ico` and `/images/logo-sunshine-45.png` routes (`src/confighttp.cpp`), the build's copy of
+  `logo-sunshine.svg` (`vite.config.js`) and the macOS DMG background and layout script.
+- Tray, route and process unit tests and the web UI tests, built and run on g1.
+
 ### Host actions on by default, permissions granted in the web UI
 - The actions API had to be turned on in `gamelink.conf`, and permissions meant editing `gamelink_permissions.json`.
 - `gamelink_actions` now defaults to `enabled` on Windows; a fresh install still allows nothing until a client is

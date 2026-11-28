@@ -1,6 +1,6 @@
 <div align="center">
   <img
-    src="sunshine.svg"
+    src="gamelink/icons/gamelink.svg"
     alt="Sunshine icon"
     width="256"
 />

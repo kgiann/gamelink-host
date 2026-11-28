@@ -115,11 +115,6 @@ if(SUNSHINE_ENABLE_TRAY AND (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux
             "${CMAKE_CURRENT_BINARY_DIR}/test_assets/web/images")
     file(MAKE_DIRECTORY "${SUNSHINE_TRAY_TEST_ICON_DESTINATION_DIR}")
 
-    configure_file(
-            "${CMAKE_SOURCE_DIR}/sunshine.svg"
-            "${SUNSHINE_TRAY_TEST_ICON_DESTINATION_DIR}/logo-sunshine.svg"
-            COPYONLY)
-
     if(WIN32 OR APPLE)
         configure_file(
                 "${libvirtualhid_SOURCE_DIR}/libvirtualhid.svg"
@@ -128,9 +123,10 @@ if(SUNSHINE_ENABLE_TRAY AND (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux
     endif()
 
     set(SUNSHINE_TRAY_TEST_ICONS
-            sunshine-locked.svg
-            sunshine-playing.svg
-            sunshine-pausing.svg)
+            gamelink-tray.svg
+            gamelink-tray-locked.svg
+            gamelink-tray-playing.svg
+            gamelink-tray-pausing.svg)
 
     foreach(icon IN LISTS SUNSHINE_TRAY_TEST_ICONS)
         configure_file(

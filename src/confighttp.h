@@ -90,6 +90,7 @@ namespace confighttp {
   void getAsset(const resp_https_t &response, const req_https_t &request);
   void browseDirectory(const resp_https_t &response, const req_https_t &request);
   void getLocale(const resp_https_t &response, const req_https_t &request);
+
   void getCSRFToken(const resp_https_t &response, const req_https_t &request);
 
   /**
