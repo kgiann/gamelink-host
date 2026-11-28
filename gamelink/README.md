@@ -370,7 +370,7 @@ file allows nothing; unknown names are logged and ignored.
 | `quit_game`    | Force-quit the game (below), then bring Big Picture to the front.                                     |
 | `focus_steam`  | Bring Big Picture to the front, or ask Steam to open it. Never closes it.                             |
 | `close_window` | Close the window in front as Alt+F4 does (`WM_SYSCOMMAND`/`SC_CLOSE`), unless it is Steam's or the desktop's. |
-| `steam_library`| `/gamelink/steam/library` and `/gamelink/steam/art`                                                    |
+| `steam_library`| `/gamelink/steam/library`, `/gamelink/steam/art` and `/gamelink/steam/open`                           |
 | `steam_launch` | `/gamelink/steam/launch`; replacing a running game also needs `quit_game`                              |
 
 ### Endpoints
@@ -431,6 +431,14 @@ Steam login or Web API key. The Steam folder is `SteamPath` in the user's `Softw
   `RunningAppID`, and starts the new one instead of bringing Big Picture back (`quit_state` is `launching` meanwhile).
   If the old game survives the kill, nothing is started. An app that is not installed answers 404, so a client cannot
   start installs or purchases. 409 also while a quit runs.
+- `GET /gamelink/steam/open?appid=<id>` (permission `steam_library`): shows an installed game's page in Big Picture on
+  the streamed display, also while a game runs. The host stops a Big Picture restart still running from the stream's
+  start, brings Big Picture to the front (opening it if needed), waits up to 10 s for its window, then asks Steam for
+  `steam://nav/games/details/<id>`. Answers `<action>steam_open</action><result>opened</result><steam_app_id>`. Errors
+  as for `launch`: 400 bad `appid`, 403 no `steam_library`, 404 not installed, 503 Steam not installed or not running
+  (it is not started for this), 500 if Steam could not be asked. Every answer is logged. Clients should open the
+  stream with `gamelinkDirectLaunch=1` when they will ask for a page, so Big Picture is not restarted (and its startup
+  movie not played) first.
 
 Returning to the library needs nothing new: `quit_game` ends on Big Picture, and `focus_steam` brings it in front of a
 running game.

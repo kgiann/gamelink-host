@@ -50,6 +50,8 @@ namespace {
     bool big_picture_in_front = false;  ///< Value of big_picture_in_front().
     std::vector<std::uint32_t> launched;  ///< App IDs passed to launch_steam_app().
     bool launch_result = true;  ///< Value of launch_steam_app().
+    std::vector<std::uint32_t> opened;  ///< App IDs passed to open_steam_page().
+    bool open_result = true;  ///< Value of open_steam_page().
     std::uint32_t app_pid = 0;  ///< Process whose exit makes Steam stop reporting the app; 0 to keep reporting it.
   };
 
@@ -159,6 +161,12 @@ namespace {
       std::lock_guard lock {desktop_->mutex};
       desktop_->launched.push_back(app_id);
       return desktop_->launch_result;
+    }
+
+    bool open_steam_page(std::uint32_t app_id) override {
+      std::lock_guard lock {desktop_->mutex};
+      desktop_->opened.push_back(app_id);
+      return desktop_->open_result;
     }
 
   private:
@@ -917,6 +925,7 @@ TEST_F(GameLinkActionsTest, GlobalFunctionsNeedInitAndFollowTheConfig) {
   EXPECT_EQ(actions::handle_steam_library(apple_tv_).status_code, 404);
   EXPECT_EQ(actions::handle_steam_art(apple_tv_, "1"s, "icon"s).status_code, 404);
   EXPECT_EQ(actions::handle_steam_launch(apple_tv_, "1"s, false).status_code, 404);
+  EXPECT_EQ(actions::handle_steam_open(apple_tv_, "1"s).status_code, 404);
 
   write_permissions(R"({"clients": {"GameLink - Apple TV": ["status", "close_window"]}})");
   actions::config = {false, 10s};
@@ -940,6 +949,7 @@ TEST_F(GameLinkActionsTest, GlobalFunctionsNeedInitAndFollowTheConfig) {
     EXPECT_EQ(actions::handle_steam_library(other_).status_code, 403);
     EXPECT_EQ(actions::handle_steam_art(other_, "1"s, "icon"s).status_code, 403);
     EXPECT_EQ(actions::handle_steam_launch(other_, "1"s, false).status_code, 403);
+    EXPECT_EQ(actions::handle_steam_open(other_, "1"s).status_code, 403);
 #else
     EXPECT_EQ(actions::handle_steam_library(apple_tv_).status_code, 503);
     EXPECT_FALSE(actions::enabled());
@@ -1118,4 +1128,38 @@ TEST_F(GameLinkActionsTest, SteamLaunchOverAnotherGameNeedsReplaceAndQuitGame) {
   EXPECT_EQ(desktop_->launched, (std::vector<std::uint32_t> {367520}));
   EXPECT_EQ(desktop_->big_picture, 0);
   EXPECT_NE(service->status(apple_tv_, {}).body.find("<quit_result>closed</quit_result>"), std::string::npos);
+}
+
+TEST_F(GameLinkActionsTest, SteamOpenShowsInstalledGamesWhileSteamRuns) {
+  write_permissions(R"({"clients": {"GameLink - Apple TV": ["steam_library"], "iPhone - GameLink": ["steam_launch"]}})");
+  auto service = make_service();
+  EXPECT_EQ(service->steam_open(iphone_, "367520"s).status_code, 403);
+  EXPECT_EQ(service->steam_open(other_, "367520"s).status_code, 403);
+  EXPECT_EQ(service->steam_open(apple_tv_, std::nullopt).status_code, 400);
+  EXPECT_EQ(service->steam_open(apple_tv_, "0"s).status_code, 400);
+  EXPECT_EQ(service->steam_open(apple_tv_, "abc"s).status_code, 400);
+  EXPECT_EQ(service->steam_open(apple_tv_, "367520"s).status_code, 503);  // no Steam folder
+  make_steam();
+  EXPECT_EQ(service->steam_open(apple_tv_, "1817070"s).status_code, 404);
+  const auto not_running = service->steam_open(apple_tv_, "367520"s);
+  EXPECT_EQ(not_running.status_code, 503);
+  EXPECT_NE(not_running.body.find("Steam is not running"), std::string::npos) << not_running.body;
+  EXPECT_TRUE(desktop_->opened.empty());
+
+  desktop_->steam_running = true;
+  desktop_->app = {3240220, "Grand Theft Auto V Enhanced"};  // also over a running game
+  const auto opened = service->steam_open(apple_tv_, "367520"s);
+  EXPECT_EQ(opened.status_code, 200);
+  EXPECT_EQ(opened.content_type, "application/xml");
+  EXPECT_NE(opened.body.find("<root status_code=\"200\"><action>steam_open</action><result>opened</result><steam_app_id>367520</steam_app_id></root>"), std::string::npos) << opened.body;
+  EXPECT_EQ(desktop_->opened, (std::vector<std::uint32_t> {367520}));
+  EXPECT_TRUE(desktop_->launched.empty());
+
+  desktop_->open_result = false;
+  EXPECT_EQ(service->steam_open(apple_tv_, "367520"s).status_code, 500);
+
+  auto disabled = make_service({false, 1s});
+  EXPECT_EQ(disabled->steam_open(apple_tv_, "367520"s).status_code, 404);
+  desktop_->supported = false;
+  EXPECT_EQ(service->steam_open(apple_tv_, "367520"s).status_code, 503);
 }

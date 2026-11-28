@@ -8,9 +8,12 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <set>
+#include <stop_token>
 #include <string>
+#include <thread>
 #include <vector>
 
 // platform includes
@@ -32,6 +35,16 @@ using namespace std::literals;
 
 namespace gamelink::actions {
   namespace {
+    /**
+     * @brief Longest wait for Big Picture to come to the front before a Steam page is opened.
+     */
+    constexpr auto page_wait = std::chrono::seconds {10};
+
+    /**
+     * @brief How often the wait for Big Picture checks the window in front.
+     */
+    constexpr auto page_poll = std::chrono::milliseconds {250};
+
     namespace desktop = shell::windows::desktop;
 
     /**
@@ -256,6 +269,53 @@ namespace gamelink::actions {
         platf::open_url(steam::launch_url(app_id));
         return true;
       }
+
+      bool open_steam_page(std::uint32_t app_id) override {
+        // Stop a Big Picture restart still running from the stream's start; it would close the page again.
+        shell::game_launching();
+        // Answer at once (clients wait 5 s) and open the page once Big Picture is in front, so the page opens in it
+        // on the streamed display, also over a running game. Starting a new thread stops and joins the previous one.
+        page_ = std::jthread {[app_id](const std::stop_token &stop) {
+          show_page(stop, app_id);
+        }};
+        return true;
+      }
+
+    private:
+      /**
+       * @brief Bring Big Picture to the front, waiting up to page_wait for it, then ask Steam for an app's page.
+       *
+       * @param stop Set when a newer request or the host's shutdown replaces this one.
+       * @param app_id App ID.
+       */
+      static void show_page(const std::stop_token &stop, std::uint32_t app_id) {
+        bool front = false;
+        const auto deadline = std::chrono::steady_clock::now() + page_wait;
+        for (int attempt = 0; !stop.stop_requested() && std::chrono::steady_clock::now() < deadline; ++attempt) {
+          desktop::run([&front]() {
+            front = desktop::big_picture_in_front();
+          });
+          if (front) {
+            break;
+          }
+          // Brings an open Big Picture forward at once; asking a starting one to open again every second is harmless.
+          if (attempt % 4 == 0) {
+            desktop::run([]() {
+              desktop::show_big_picture();
+            });
+          }
+          std::this_thread::sleep_for(page_poll);
+        }
+        if (stop.stop_requested()) {
+          return;
+        }
+        if (!front) {
+          BOOST_LOG(warning) << "GameLink: Big Picture is not in front; asking Steam for the page of "sv << app_id << " anyway"sv;
+        }
+        platf::open_url(steam::details_url(app_id));
+      }
+
+      std::jthread page_;  ///< Opens the requested Steam page; joined when replaced or on destruction.
     };
   }  // namespace
 

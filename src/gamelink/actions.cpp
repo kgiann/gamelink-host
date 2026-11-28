@@ -558,6 +558,10 @@ namespace gamelink::actions {
     return false;
   }
 
+  bool null_backend_t::open_steam_page(std::uint32_t) {
+    return false;
+  }
+
 #ifndef _WIN32
   std::unique_ptr<backend_t> make_platform_backend() {
     return std::make_unique<null_backend_t>();
@@ -1007,6 +1011,41 @@ namespace gamelink::actions {
     return launch_tree("started"sv);
   }
 
+  response_t service_t::steam_open(const client_t &client, const std::optional<std::string> &app_id) {
+    const auto refuse = [&](int status_code, std::string_view message) {
+      BOOST_LOG(info) << "GameLink: Steam page of "sv << app_id.value_or(""s) << " for \""sv << client.name << "\": "sv << status_code << ' ' << message;
+      return error_response(status_code, message);
+    };
+    response_t error;
+    if (!allowed(client, action_e::steam_library, error)) {
+      BOOST_LOG(info) << "GameLink: Steam page of "sv << app_id.value_or(""s) << " for \""sv << client.name << "\": "sv << error.status_code;
+      return error;
+    }
+    const auto id = app_id ? steam::parse_app_id(*app_id) : std::nullopt;
+    if (!id) {
+      return refuse(400, "Missing or invalid appid"sv);
+    }
+    const auto root = backend_->steam_root();
+    if (root.empty()) {
+      return refuse(503, "Steam is not installed for the console user"sv);
+    }
+    if (!steam::find_game(steam::scan_library(root), *id)) {
+      return refuse(404, "Not an installed Steam game"sv);
+    }
+    if (!backend_->steam_running()) {
+      return refuse(503, "Steam is not running"sv);
+    }
+    if (!backend_->open_steam_page(*id)) {
+      return refuse(500, "Could not ask Steam to show the game"sv);
+    }
+    BOOST_LOG(info) << "GameLink: Steam page of "sv << *id << " for \""sv << client.name << "\": opened"sv;
+    boost::property_tree::ptree tree;
+    tree.put("root.action", "steam_open"s);
+    tree.put("root.result", "opened"s);
+    tree.put("root.steam_app_id", *id);
+    return xml_response(tree, 200);
+  }
+
   quit_state_e service_t::quit_state() {
     std::lock_guard lock {quit_mutex_};
     return quit_.state();
@@ -1113,6 +1152,13 @@ namespace gamelink::actions {
   response_t handle_steam_launch(const client_t &client, const std::optional<std::string> &app_id, bool replace) {
     if (auto service = current()) {
       return service->steam_launch(client, app_id, replace);
+    }
+    return error_response(404, "GameLink actions are disabled"sv);
+  }
+
+  response_t handle_steam_open(const client_t &client, const std::optional<std::string> &app_id) {
+    if (auto service = current()) {
+      return service->steam_open(client, app_id);
     }
     return error_response(404, "GameLink actions are disabled"sv);
   }

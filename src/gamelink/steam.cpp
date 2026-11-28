@@ -599,4 +599,8 @@ namespace gamelink::steam {
   std::string launch_url(std::uint32_t app_id) {
     return "steam://rungameid/"s + std::to_string(app_id);
   }
+
+  std::string details_url(std::uint32_t app_id) {
+    return "steam://nav/games/details/"s + std::to_string(app_id);
+  }
 }  // namespace gamelink::steam

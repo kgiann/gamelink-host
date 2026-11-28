@@ -270,6 +270,10 @@ TEST(GameLinkSteamArtTest, LaunchUrlUsesRunGameId) {
   EXPECT_EQ(steam::launch_url(367520), "steam://rungameid/367520");
 }
 
+TEST(GameLinkSteamArtTest, DetailsUrlNavigatesToTheLibraryPage) {
+  EXPECT_EQ(steam::details_url(367520), "steam://nav/games/details/367520");
+}
+
 TEST_F(GameLinkSteamLibraryTest, FindsArtInFlatHashedAndLegacyLayouts) {
   const auto cache = root_ / "appcache" / "librarycache";
   // Flat layout, as for Terraria on g1.

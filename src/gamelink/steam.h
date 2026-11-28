@@ -215,4 +215,12 @@ namespace gamelink::steam {
    * @return `steam://rungameid/<id>`.
    */
   std::string launch_url(std::uint32_t app_id);
+
+  /**
+   * @brief Steam URL that shows an app's page in the Steam library.
+   *
+   * @param app_id App ID.
+   * @return `steam://nav/games/details/<id>`.
+   */
+  std::string details_url(std::uint32_t app_id);
 }  // namespace gamelink::steam

@@ -272,9 +272,11 @@ namespace gamelink::shell {
     bool direct_launch_pending();
 
     /**
-     * @brief Stop the Steam focus started with the stream, because a client asked to launch a game.
+     * @brief Stop the Steam focus started with the stream, because a client asked to launch a game or to show a game's
+     *        page.
      *
-     * Otherwise the Steam focus would keep pulling Big Picture over the game while the game starts.
+     * Otherwise the Steam focus would keep pulling Big Picture over the game while the game starts, or restart Big
+     * Picture after the page opened.
      */
     void game_launching();
 

@@ -5,6 +5,14 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### More Info opens the game's page in Big Picture
+- The Top Shelf's More Info could only land on Big Picture's home: the host had no way to show one game.
+- New `/gamelink/steam/open?appid=` (permission `steam_library`, installed games only): stops a Big Picture restart
+  still running, brings Big Picture to the front and opens `steam://nav/games/details/<id>` (`src/gamelink/actions.*`,
+  `src/platform/windows/gamelink_actions.cpp`). Every answer is logged.
+- Unit tests for the answers and permissions, run on g1. Checked live from the Apple TV's More Info (client sends
+  `gamelinkDirectLaunch=1`): Stray's and Hollow Knight's pages opened in Big Picture, no restart, no flash.
+
 ### Big Picture fills the stream again, nothing of Windows shows, no intro before a direct launch
 - After a game quit or a Top Shelf switch, Big Picture covered only part of the stream (1920x1080 of 3840x2160), the
   desktop showed between two games, and a Top Shelf launch played Big Picture's startup movie first. Cause, seen on

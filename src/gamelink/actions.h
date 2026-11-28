@@ -457,6 +457,17 @@ namespace gamelink::actions {
      * @return `true` if Steam was asked.
      */
     virtual bool launch_steam_app(std::uint32_t app_id) = 0;
+
+    /**
+     * @brief Show an app's page in Big Picture (`steam://nav/games/details/<id>`), also over a running game.
+     *
+     * Stops a Big Picture restart still running from the stream's start and returns at once; in the background it
+     * brings Big Picture to the front, waits up to 10 s for it, then asks Steam for the page.
+     *
+     * @param app_id App ID.
+     * @return `true` if the request was taken.
+     */
+    virtual bool open_steam_page(std::uint32_t app_id) = 0;
   };
 
   /**
@@ -479,6 +490,7 @@ namespace gamelink::actions {
     bool steam_running() override;
     bool big_picture_in_front() override;
     bool launch_steam_app(std::uint32_t app_id) override;
+    bool open_steam_page(std::uint32_t app_id) override;
   };
 
   /**
@@ -779,6 +791,15 @@ namespace gamelink::actions {
     response_t steam_launch(const client_t &client, const std::optional<std::string> &app_id, bool replace);
 
     /**
+     * @brief Answer `/gamelink/steam/open?appid=`: show an installed game's page in Big Picture.
+     *
+     * @param client Requesting client.
+     * @param app_id Value of the `appid` argument; nothing when it is missing.
+     * @return The answer.
+     */
+    response_t steam_open(const client_t &client, const std::optional<std::string> &app_id);
+
+    /**
      * @brief Current quit state, for tests and the status report.
      *
      * @return State.
@@ -906,4 +927,13 @@ namespace gamelink::actions {
    * @return The answer; 404 before init().
    */
   response_t handle_steam_launch(const client_t &client, const std::optional<std::string> &app_id, bool replace);
+
+  /**
+   * @brief Answer `/gamelink/steam/open` with the process-wide service.
+   *
+   * @param client Requesting client.
+   * @param app_id Value of the `appid` argument; nothing when it is missing.
+   * @return The answer; 404 before init().
+   */
+  response_t handle_steam_open(const client_t &client, const std::optional<std::string> &app_id);
 }  // namespace gamelink::actions

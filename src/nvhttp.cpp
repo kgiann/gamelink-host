@@ -1323,7 +1323,7 @@ namespace nvhttp {
   }
 
   /**
-   * @brief GameLink: answer a Steam library request (`/gamelink/steam/library`, `/art` or `/launch`).
+   * @brief GameLink: answer a Steam library request (`/gamelink/steam/library`, `/art`, `/launch` or `/open`).
    *
    * @param response HTTP response object to populate.
    * @param request HTTP request data from the client.
@@ -1343,6 +1343,8 @@ namespace nvhttp {
       answer = gamelink::actions::handle_steam_library(client);
     } else if (request->path == "/gamelink/steam/art"sv) {
       answer = gamelink::actions::handle_steam_art(client, arg("appid"), arg("kind"));
+    } else if (request->path == "/gamelink/steam/open"sv) {
+      answer = gamelink::actions::handle_steam_open(client, arg("appid"));
     } else {
       answer = gamelink::actions::handle_steam_launch(client, arg("appid"), arg("replace") == "1"s);
     }
@@ -1861,7 +1863,7 @@ namespace nvhttp {
     https_server.resource["^/cancel$"]["GET"] = cancel;
     https_server.resource["^/gamelink/status$"]["GET"] = gamelink_actions_request;
     https_server.resource["^/gamelink/action$"]["GET"] = gamelink_actions_request;
-    https_server.resource["^/gamelink/steam/(library|art|launch)$"]["GET"] = gamelink_steam_request;
+    https_server.resource["^/gamelink/steam/(library|art|launch|open)$"]["GET"] = gamelink_steam_request;
 
     https_server.config.reuse_address = true;
     https_server.config.address = net::get_bind_address(address_family);
