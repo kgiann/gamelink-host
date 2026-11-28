@@ -5,6 +5,20 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Big Picture fills the stream again, nothing of Windows shows, no intro before a direct launch
+- After a game quit or a Top Shelf switch, Big Picture covered only part of the stream (1920x1080 of 3840x2160), the
+  desktop showed between two games, and a Top Shelf launch played Big Picture's startup movie first. Cause, seen on
+  g1: on every disconnect and reconnect Windows moves and resizes windows as the virtual display and the physical
+  monitor swap, and Big Picture never sized itself back; a game was running at the reconnect, so the host left it alone.
+- The host now resizes Big Picture to fill the streamed display whenever it brings it back, every second in the focus
+  watchdog, and at a reconnect mid-game. While the taskbar is hidden, a black window covers the desktop on the
+  streamed display, and the whole stream while Big Picture restarts at a connect (`src/platform/windows/gamelink_shell.*`).
+  A client's `/launch` or `/resume` with `gamelinkDirectLaunch=1` skips the Big Picture restart for that stream
+  (`src/nvhttp.cpp`, `src/gamelink/stream_shell.*`).
+- Unit tests for the fit, the cover and the direct-launch hint, built and run on g1. Checked live from the Apple TV: a
+  connect into Big Picture (intro), Top Shelf launch and switch (no intro, no desktop), force-quit after a mid-game
+  reconnect, and a game exiting by itself (Big Picture full screen each time).
+
 ### Steam library, artwork and game launch for the client
 - A client could quit the game but not see or start another one: the only app is Big Picture, and the host had no
   view of the Steam library.

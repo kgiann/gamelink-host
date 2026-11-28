@@ -164,7 +164,7 @@ namespace gamelink::shell {
     // No system cursors to restore on platforms without a cursor implementation.
   }
 
-  void null_backend_t::focus_steam() {
+  void null_backend_t::focus_steam(bool) {
     // Nothing to focus on platforms without a Steam focus implementation.
   }
 
@@ -268,8 +268,13 @@ namespace gamelink::shell {
     }
 
     if (options.focus_steam) {
-      backend_->focus_steam();
+      const bool direct_launch = direct_launch_ && std::chrono::steady_clock::now() - *direct_launch_ < direct_launch_max_age;
+      if (direct_launch) {
+        BOOST_LOG(info) << "GameLink: the client launches a game directly, not restarting Big Picture"sv;
+      }
+      backend_->focus_steam(!direct_launch);
     }
+    direct_launch_.reset();
 
     if (options.keep_focus && !watchdog_running_) {
       backend_->start_focus_watchdog();
@@ -277,8 +282,24 @@ namespace gamelink::shell {
     }
   }
 
-  void controller_t::client_connecting() {
+  void controller_t::client_connecting(bool direct_launch) {
     cancel_sleep();
+    std::lock_guard lock {state_mutex_};
+    if (direct_launch) {
+      direct_launch_ = std::chrono::steady_clock::now();
+    } else {
+      direct_launch_.reset();
+    }
+  }
+
+  bool controller_t::direct_launch_pending() {
+    std::lock_guard lock {state_mutex_};
+    return direct_launch_ && std::chrono::steady_clock::now() - *direct_launch_ < direct_launch_max_age;
+  }
+
+  void controller_t::game_launching() {
+    std::lock_guard lock {state_mutex_};
+    backend_->stop_focus();
   }
 
   void controller_t::stream_stopped(const config_t &options) {
@@ -441,9 +462,15 @@ namespace gamelink::shell {
     }
   }
 
-  void client_connecting() {
+  void client_connecting(bool direct_launch) {
     if (auto controller = current()) {
-      controller->client_connecting();
+      controller->client_connecting(direct_launch);
+    }
+  }
+
+  void game_launching() {
+    if (auto controller = current()) {
+      controller->game_launching();
     }
   }
 

@@ -15,6 +15,8 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <thread>
@@ -100,7 +102,7 @@ namespace gamelink::shell {
     }
 
     bool is_shell_class(std::wstring_view class_name) {
-      return class_name == L"Progman"sv || class_name == L"WorkerW"sv || is_taskbar_class(class_name);
+      return class_name == L"Progman"sv || class_name == L"WorkerW"sv || class_name == desktop_cover_class || is_taskbar_class(class_name);
     }
 
     bool is_shell_overlay_class(std::wstring_view class_name) {
@@ -134,6 +136,40 @@ namespace gamelink::shell {
       }
       return game_window_visible ? focus_action_e::focus_game : focus_action_e::focus_big_picture;
     }
+
+    bool big_picture_needs_fit(const rect_t &window, const rect_t &monitor, bool minimised) {
+      if (minimised) {
+        return false;
+      }
+      return window.left != monitor.left || window.top != monitor.top || window.right != monitor.right || window.bottom != monitor.bottom;
+    }
+
+    bool big_picture_ready(bool in_front, const rect_t &window, const rect_t &monitor) {
+      return in_front && !big_picture_needs_fit(window, monitor, false);
+    }
+
+    cover_placement_t place_cover(const std::vector<z_kind_e> &z_order) {
+      const auto desktop = std::ranges::find(z_order, z_kind_e::desktop);
+      const auto desktop_index = (std::size_t) (desktop - z_order.begin());
+      const auto cover = std::ranges::find(z_order, z_kind_e::cover);
+      const auto cover_index = (std::size_t) (cover - z_order.begin());
+
+      if (cover != z_order.end() && cover_index < desktop_index) {
+        const auto behind_cover = std::ranges::subrange(cover + 1, desktop);
+        if (std::ranges::find(behind_cover, z_kind_e::window) == behind_cover.end()) {
+          return {};
+        }
+      }
+
+      cover_placement_t placement {.move = true};
+      for (std::size_t i = std::min(desktop_index, z_order.size()); i > 0; --i) {
+        if (z_order[i - 1] == z_kind_e::window) {
+          placement.below = i - 1;
+          break;
+        }
+      }
+      return placement;
+    }
   }  // namespace windows
 
   namespace {
@@ -163,6 +199,27 @@ namespace gamelink::shell {
     constexpr auto focus_interval = 500ms;
 
     /**
+     * @brief How long Steam focus waits for the taskbar keeper to create the desktop cover before restarting Big
+     *        Picture without it.
+     */
+    constexpr auto cover_wait = 500ms;
+
+    /**
+     * @brief How long the raised cover stays after the restarted Big Picture fills the stream, so it has painted.
+     */
+    constexpr auto cover_settle = 400ms;
+
+    /**
+     * @brief Longest wait for the restarted Big Picture to fill the stream before the raised cover drops anyway.
+     */
+    constexpr auto cover_ready_timeout = 3s;
+
+    /**
+     * @brief Longest time the cover stays raised while Big Picture does not come to the front at all.
+     */
+    constexpr auto cover_max_raised = 6s;
+
+    /**
      * @brief Most steps taken when closing shell overlays before giving up.
      */
     constexpr int overlay_dismiss_steps = 3;
@@ -172,16 +229,41 @@ namespace gamelink::shell {
      */
     constexpr auto overlay_key_delay = 250ms;
 
+    /**
+     * @brief How long the streamed monitor's rectangle is reused before it is looked up again.
+     */
+    constexpr auto streamed_rect_max_age = 2s;
+
+    /**
+     * @brief Most top-level windows looked at when placing the desktop cover.
+     */
+    constexpr std::size_t cover_max_windows = 4096;
+
     std::atomic<UINT> taskbar_created_message {0};  ///< Registered `TaskbarCreated` message.
+
+    std::atomic<HWND> desktop_cover {nullptr};  ///< The desktop cover, owned by the taskbar keeper thread.
+    std::atomic<bool> cover_raised {false};  ///< Whether the cover is on top of everything, hiding a Big Picture restart.
+
+    /**
+     * @brief Make the calling thread per-monitor DPI aware, so window and monitor rectangles are in physical pixels.
+     */
+    void use_physical_pixels() {
+      using set_context_fn = HANDLE(WINAPI *)(HANDLE);
+      static const auto set_context = reinterpret_cast<set_context_fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext"));
+      if (set_context) {
+        set_context(reinterpret_cast<HANDLE>(-4));  // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+      }
+    }
 
     /**
      * @brief Attach the calling thread to the `Default` desktop, where Explorer and Steam windows live.
      *
-     * Must run before the thread creates windows or hooks.
+     * Must run before the thread creates windows or hooks. Also makes the thread per-monitor DPI aware.
      *
      * @return `true` on success.
      */
     bool attach_to_default_desktop() {
+      use_physical_pixels();
       HDESK desktop = OpenDesktopW(L"Default", 0, FALSE, GENERIC_ALL);
       if (!desktop) {
         BOOST_LOG(warning) << "GameLink: cannot open the Default desktop: "sv << GetLastError();
@@ -250,8 +332,11 @@ namespace gamelink::shell {
       }
     }
 
+    void keep_desktop_covered();
+
     /**
-     * @brief Window procedure of the hidden keeper window; re-hides the taskbars when Explorer recreates them.
+     * @brief Window procedure of the hidden keeper window; re-hides the taskbars when Explorer recreates them, and
+     *        keeps the desktop covered on its timer.
      *
      * @param hwnd Keeper window.
      * @param message Message identifier.
@@ -262,6 +347,7 @@ namespace gamelink::shell {
     LRESULT CALLBACK keeper_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
       if (message == WM_TIMER || (message != 0 && message == taskbar_created_message.load())) {
         hide_taskbars();
+        keep_desktop_covered();
         return 0;
       }
       return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -367,42 +453,116 @@ namespace gamelink::shell {
     }
 
     /**
-     * @brief Find the monitor the host streams from.
+     * @brief Find an active monitor by its device name.
      *
-     * Uses `output_name` when it maps to an active display, otherwise the primary monitor.
+     * @param device Device name such as `\\.\DISPLAY8`.
+     * @return Monitor handle, or null if no active monitor has that name.
+     */
+    HMONITOR monitor_by_device(const std::wstring &device) {
+      struct search_t {
+        const std::wstring &device;
+        HMONITOR monitor = nullptr;
+      } search {device};
+
+      EnumDisplayMonitors(
+        nullptr,
+        nullptr,
+        [](HMONITOR monitor, HDC, LPRECT, LPARAM param) -> BOOL {
+          auto &search = *reinterpret_cast<search_t *>(param);
+          MONITORINFOEXW monitor_info {};
+          monitor_info.cbSize = sizeof(monitor_info);
+          if (GetMonitorInfoW(monitor, &monitor_info) && search.device == monitor_info.szDevice) {
+            search.monitor = monitor;
+            return FALSE;
+          }
+          return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&search)
+      );
+      return search.monitor;
+    }
+
+    std::mutex streamed_mutex;  ///< Guards streamed_device and streamed_looked_up.
+    std::wstring streamed_device;  ///< Device name `output_name` mapped to at the last lookup; empty for the primary.
+    std::chrono::steady_clock::time_point streamed_looked_up;  ///< When `output_name` was last looked up.
+
+    /**
+     * @brief Find the monitor the host streams from, and remember its device name.
+     *
+     * Uses `output_name` when it maps to an active display, otherwise the primary monitor. Mapping `output_name` waits
+     * for display changes in progress.
      *
      * @return Monitor handle.
      */
     HMONITOR streamed_monitor() {
-      struct search_t {
-        std::wstring device;
-        HMONITOR monitor = nullptr;
-      } search;
-
+      std::wstring device;
       if (!::config::video.output_name.empty()) {
         const auto display_name = display_device::map_output_name(::config::video.output_name);
-        search.device.assign(display_name.begin(), display_name.end());
+        device.assign(display_name.begin(), display_name.end());
       }
-
-      if (!search.device.empty()) {
-        EnumDisplayMonitors(
-          nullptr,
-          nullptr,
-          [](HMONITOR monitor, HDC, LPRECT, LPARAM param) -> BOOL {
-            auto &search = *reinterpret_cast<search_t *>(param);
-            MONITORINFOEXW monitor_info {};
-            monitor_info.cbSize = sizeof(monitor_info);
-            if (GetMonitorInfoW(monitor, &monitor_info) && search.device == monitor_info.szDevice) {
-              search.monitor = monitor;
-              return FALSE;
-            }
-            return TRUE;
-          },
-          reinterpret_cast<LPARAM>(&search)
-        );
+      HMONITOR monitor = device.empty() ? nullptr : monitor_by_device(device);
+      {
+        std::lock_guard lock {streamed_mutex};
+        streamed_device = monitor ? device : std::wstring {};
+        streamed_looked_up = std::chrono::steady_clock::now();
       }
+      return monitor ? monitor : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    }
 
-      return search.monitor ? search.monitor : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    /**
+     * @brief Get the streamed monitor's rectangle for the checks that run every second.
+     *
+     * Looks up `output_name` at most every streamed_rect_max_age, and only when allowed to; otherwise finds the monitor
+     * by the device name of the last lookup, which never waits for a display change.
+     *
+     * @param rect Receives the rectangle.
+     * @param may_look_up Whether this thread may wait for a display change in progress. The taskbar keeper must not:
+     *                    a display change waits for its windows to handle `WM_DISPLAYCHANGE`.
+     * @return `true` if the rectangle is known.
+     */
+    bool streamed_monitor_rect(RECT &rect, bool may_look_up) {
+      std::wstring device;
+      bool stale = false;
+      {
+        std::lock_guard lock {streamed_mutex};
+        device = streamed_device;
+        stale = std::chrono::steady_clock::now() - streamed_looked_up >= streamed_rect_max_age;
+      }
+      if (may_look_up && stale) {
+        return monitor_rect(streamed_monitor(), rect);
+      }
+      HMONITOR monitor = device.empty() ? nullptr : monitor_by_device(device);
+      return monitor_rect(monitor ? monitor : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), rect);
+    }
+
+    /**
+     * @brief Describe a rectangle for the log.
+     *
+     * @param r Rectangle.
+     * @return Description such as `1920x1080 at 0,0`.
+     */
+    std::string describe_rect(const RECT &r) {
+      return std::to_string(r.right - r.left) + 'x' + std::to_string(r.bottom - r.top) + " at " + std::to_string(r.left) + ',' + std::to_string(r.top);
+    }
+
+    /**
+     * @brief Resize Big Picture to fill the streamed monitor, if it does not already.
+     *
+     * @param hwnd Big Picture's window.
+     * @return `true` if it was resized.
+     */
+    bool fit_big_picture(HWND hwnd) {
+      RECT window {};
+      RECT monitor {};
+      if (!GetWindowRect(hwnd, &window) || !streamed_monitor_rect(monitor, true)) {
+        return false;
+      }
+      if (!windows::big_picture_needs_fit(to_rect(window), to_rect(monitor), IsIconic(hwnd))) {
+        return false;
+      }
+      SetWindowPos(hwnd, nullptr, monitor.left, monitor.top, monitor.right - monitor.left, monitor.bottom - monitor.top, SWP_NOZORDER | SWP_NOACTIVATE);
+      BOOST_LOG(info) << "GameLink: resized Steam Big Picture from "sv << describe_rect(window) << " to fill the streamed display, "sv << describe_rect(monitor);
+      return true;
     }
 
     /**
@@ -673,6 +833,199 @@ namespace gamelink::shell {
     }
 
     /**
+     * @brief Restore Big Picture, make it fill the streamed monitor and bring it to the foreground.
+     *
+     * @param hwnd Big Picture's window.
+     * @return `true` if it is in the foreground.
+     */
+    bool bring_big_picture_to_front(HWND hwnd) {
+      if (IsIconic(hwnd)) {
+        ShowWindow(hwnd, SW_RESTORE);
+      }
+      fit_big_picture(hwnd);
+      return force_foreground(hwnd);
+    }
+
+    /**
+     * @brief Classify a top-level window for the desktop cover's placement.
+     *
+     * @param hwnd Window to classify.
+     * @param cover The desktop cover.
+     * @return Its kind.
+     */
+    windows::z_kind_e z_kind(HWND hwnd, HWND cover) {
+      if (hwnd == cover) {
+        return windows::z_kind_e::cover;
+      }
+      if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+        return windows::z_kind_e::other;
+      }
+      DWORD cloaked = 0;
+      if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) {
+        return windows::z_kind_e::other;
+      }
+      std::array<wchar_t, 64> class_name {};
+      const int length = GetClassNameW(hwnd, class_name.data(), (int) class_name.size());
+      const std::wstring_view name {class_name.data(), (size_t) std::max(length, 0)};
+      if (name == L"Progman"sv || name == L"WorkerW"sv) {
+        return windows::z_kind_e::desktop;
+      }
+      RECT r {};
+      if ((GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) || !GetWindowRect(hwnd, &r) || r.right <= r.left || r.bottom <= r.top) {
+        return windows::z_kind_e::other;
+      }
+      return windows::z_kind_e::window;
+    }
+
+    /**
+     * @brief Keep the desktop cover over the whole streamed monitor, directly in front of the desktop.
+     *
+     * Runs on the taskbar keeper thread, which owns the cover, so it never waits for a display change.
+     */
+    void keep_desktop_covered() {
+      HWND cover = desktop_cover;
+      RECT monitor {};
+      if (!cover || cover_raised || !streamed_monitor_rect(monitor, false)) {
+        return;
+      }
+      std::vector<HWND> order;
+      std::vector<windows::z_kind_e> kinds;
+      for (HWND hwnd = GetTopWindow(nullptr); hwnd && order.size() < cover_max_windows; hwnd = GetWindow(hwnd, GW_HWNDNEXT)) {
+        order.push_back(hwnd);
+        kinds.push_back(z_kind(hwnd, cover));
+      }
+      const auto placement = windows::place_cover(kinds);
+      RECT current {};
+      GetWindowRect(cover, &current);
+      const bool resize = !EqualRect(&current, &monitor) || !IsWindowVisible(cover);
+      if (!placement.move && !resize) {
+        return;
+      }
+      UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+      HWND insert_after = HWND_TOP;
+      if (!placement.move) {
+        flags |= SWP_NOZORDER;
+      } else if (placement.below) {
+        insert_after = order[*placement.below];
+      }
+      SetWindowPos(cover, insert_after, monitor.left, monitor.top, monitor.right - monitor.left, monitor.bottom - monitor.top, flags);
+    }
+
+    /**
+     * @brief Put the desktop cover on top of every window on the streamed display, to hide a Big Picture restart.
+     *
+     * Waits up to cover_wait for the taskbar keeper to create the cover at stream start. Called by the Steam focus
+     * thread; the keeper leaves the cover alone until lower_cover().
+     *
+     * @return `true` if the cover is raised.
+     */
+    bool raise_cover() {
+      const auto deadline = std::chrono::steady_clock::now() + cover_wait;
+      while (!desktop_cover && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(20ms);
+      }
+      HWND cover = desktop_cover;
+      RECT monitor {};
+      if (!cover || !streamed_monitor_rect(monitor, true)) {
+        return false;
+      }
+      cover_raised = true;
+      SetWindowPos(cover, HWND_TOPMOST, monitor.left, monitor.top, monitor.right - monitor.left, monitor.bottom - monitor.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+      BOOST_LOG(info) << "GameLink: covering the stream while Big Picture restarts"sv;
+      return true;
+    }
+
+    /**
+     * @brief Put a raised cover back directly behind a window, normally Big Picture.
+     *
+     * @param in_front Window to put the cover behind, or null to leave its place to the taskbar keeper.
+     */
+    void lower_cover(HWND in_front) {
+      HWND cover = desktop_cover;
+      if (!cover_raised.exchange(false) || !cover) {
+        return;
+      }
+      constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+      SetWindowPos(cover, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+      if (in_front && IsWindow(in_front)) {
+        SetWindowPos(cover, in_front, 0, 0, 0, 0, flags);
+      }
+      BOOST_LOG(info) << "GameLink: stream uncovered"sv;
+    }
+
+    /**
+     * @brief Whether a restarted Big Picture can be shown: it is in front and fills the streamed monitor.
+     *
+     * @param hwnd Big Picture's window.
+     * @return `true` if it is ready.
+     */
+    bool big_picture_ready(HWND hwnd) {
+      RECT window {};
+      RECT monitor {};
+      return GetWindowRect(hwnd, &window) && streamed_monitor_rect(monitor, false) &&
+             windows::big_picture_ready(GetForegroundWindow() == hwnd, to_rect(window), to_rect(monitor));
+    }
+
+    /**
+     * @brief Put the desktop cover back in front of the desktop when the foreground changes, as when a game exits.
+     */
+    void CALLBACK on_foreground_changed(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+      keep_desktop_covered();
+    }
+
+    /**
+     * @brief Window procedure of the desktop cover: black, never activated, follows display changes.
+     *
+     * @param hwnd Cover window.
+     * @param message Message identifier.
+     * @param wparam Message parameter.
+     * @param lparam Message parameter.
+     * @return Result of the message.
+     */
+    LRESULT CALLBACK cover_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+      switch (message) {
+        case WM_MOUSEACTIVATE:
+          return MA_NOACTIVATE;
+        case WM_DISPLAYCHANGE:
+          keep_desktop_covered();
+          return 0;
+        default:
+          return DefWindowProcW(hwnd, message, wparam, lparam);
+      }
+    }
+
+    /**
+     * @brief Create the desktop cover on the calling thread and place it.
+     *
+     * The cover is a black window over the streamed monitor, directly in front of the desktop, so the desktop, its
+     * icons and its wallpaper never show in the stream, for example between two games. It never takes the
+     * foreground, is not in Alt+Tab, and goes away with the thread or the process.
+     *
+     * @return The cover, or null.
+     */
+    HWND create_desktop_cover() {
+      HINSTANCE instance = GetModuleHandleW(nullptr);
+      const std::wstring class_name {windows::desktop_cover_class};
+      WNDCLASSEXW window_class {};
+      window_class.cbSize = sizeof(window_class);
+      window_class.lpfnWndProc = cover_proc;
+      window_class.hInstance = instance;
+      window_class.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+      window_class.lpszClassName = class_name.c_str();
+      RegisterClassExW(&window_class);
+      HWND cover = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class_name.c_str(), L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
+      if (!cover) {
+        BOOST_LOG(warning) << "GameLink: cannot create the desktop cover: "sv << GetLastError();
+        return nullptr;
+      }
+      cover_raised = false;
+      desktop_cover = cover;
+      keep_desktop_covered();
+      BOOST_LOG(info) << "GameLink: desktop covered on the streamed display"sv;
+      return cover;
+    }
+
+    /**
      * @brief Find the open shell overlay: the foreground window when it is a Start, Search, flyout, Task View or
      *        taskbar menu window.
      *
@@ -865,14 +1218,14 @@ namespace gamelink::shell {
         });
       }
 
-      void focus_steam() override {
+      void focus_steam(bool restart_big_picture) override {
         stop_focus();
         {
           std::lock_guard lock {focus_mutex_};
           focus_stop_ = false;
         }
-        focus_ = std::thread {[this]() {
-          focus_main();
+        focus_ = std::thread {[this, restart_big_picture]() {
+          focus_main(restart_big_picture);
         }};
       }
 
@@ -935,8 +1288,9 @@ namespace gamelink::shell {
       /**
        * @brief Body of the taskbar keeper thread.
        *
-       * Hides the taskbars, then keeps them hidden with a show event hook, the `TaskbarCreated` message and a timer
-       * until it receives `WM_QUIT`. Shows the taskbars before returning.
+       * Hides the taskbars and covers the desktop on the streamed display, then keeps them so with a show event hook,
+       * a foreground event hook, the `TaskbarCreated` message and a timer until it receives `WM_QUIT`. Shows the
+       * taskbars and removes the cover before returning.
        *
        * @param started Receives the thread identifier once the message queue exists, or 0 if the thread cannot reach
        *                the `Default` desktop and returns at once.
@@ -973,12 +1327,15 @@ namespace gamelink::shell {
           SetTimer(nullptr, 0, keeper_timer_ms, nullptr);
         }
         HWINEVENTHOOK hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, on_window_shown, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        HWINEVENTHOOK foreground_hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, on_foreground_changed, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
         hide_taskbars();
+        HWND cover = create_desktop_cover();
 
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
           if (msg.message == WM_TIMER && !msg.hwnd) {
             hide_taskbars();
+            keep_desktop_covered();
             continue;
           }
           TranslateMessage(&msg);
@@ -987,6 +1344,13 @@ namespace gamelink::shell {
 
         if (hook) {
           UnhookWinEvent(hook);
+        }
+        if (foreground_hook) {
+          UnhookWinEvent(foreground_hook);
+        }
+        if (cover) {
+          desktop_cover = nullptr;
+          DestroyWindow(cover);
         }
         if (window) {
           DestroyWindow(window);
@@ -1044,40 +1408,86 @@ namespace gamelink::shell {
        *
        * Closes any open Start menu, Search or flyout first, as one left open before sleep covers everything after a
        * wake. Then, unless a game is already running: parks the cursor on the streamed display, restarts Big Picture
-       * there, and retries focusing it until it succeeds or times out.
+       * there behind the raised desktop cover, and retries focusing it until it succeeds or times out; the cover drops
+       * once Big Picture fills the stream. For a direct launch it only resizes Big Picture to the streamed display.
+       *
+       * @param restart_big_picture Whether to restart Big Picture; `false` for a direct launch.
        */
-      void focus_main() {
+      void focus_main(bool restart_big_picture) {
         if (!attach_to_default_desktop()) {
           return;
         }
         dismiss_shell_overlays();
         if (game_in_foreground() || steam_game_running()) {
           BOOST_LOG(info) << "GameLink: a game is running, leaving Steam alone"sv;
+          // Windows may have resized Big Picture while the displays changed; have it ready for when the game ends.
+          if (HWND big_picture = find_big_picture()) {
+            fit_big_picture(big_picture);
+          }
           return;
         }
         log_monitors();
         park_cursor();
+        if (!restart_big_picture) {
+          // A direct launch: the game comes next, so leave Big Picture where it is, only sized to the stream.
+          if (HWND big_picture = find_big_picture()) {
+            fit_big_picture(big_picture);
+          }
+          return;
+        }
+        // Steam's own window shows while Big Picture is closed, and the new Big Picture opens in a window before it
+        // goes fullscreen: hide both behind the cover until Big Picture fills the stream.
+        raise_cover();
+
+        struct cover_guard_t {
+          HWND in_front = nullptr;  ///< Window to put the cover behind when it drops.
+
+          /**
+           * @brief Drop the cover however the focus ends.
+           */
+          ~cover_guard_t() {
+            lower_cover(in_front);
+          }
+        } cover_guard;
+
         if (!close_big_picture()) {
           return;
         }
         platf::open_url("steam://open/bigpicture");
 
         const auto deadline = std::chrono::steady_clock::now() + focus_timeout;
+        const auto cover_deadline = std::chrono::steady_clock::now() + cover_max_raised;
         std::unique_lock lock {focus_mutex_};
         while (!focus_stop_ && std::chrono::steady_clock::now() < deadline) {
           lock.unlock();
+          if (cover_raised && std::chrono::steady_clock::now() >= cover_deadline) {
+            BOOST_LOG(warning) << "GameLink: Big Picture did not come to the front in time, uncovering the stream"sv;
+            lower_cover(nullptr);
+          }
           HWND window = find_big_picture();
-          const bool focused = window && bring_to_front(window);
+          const bool focused = window && bring_big_picture_to_front(window);
           lock.lock();
           if (focused) {
             // An overlay that opened meanwhile would still cover Big Picture, even though it is the foreground window.
             if (!find_shell_overlays().empty()) {
               lock.unlock();
               dismiss_shell_overlays();
-              bring_to_front(window);
+              bring_big_picture_to_front(window);
               lock.lock();
             }
             BOOST_LOG(info) << "GameLink: Steam Big Picture is in the foreground"sv;
+            lock.unlock();
+            cover_guard.in_front = window;
+            if (cover_raised) {
+              const auto ready_deadline = std::chrono::steady_clock::now() + cover_ready_timeout;
+              while (!big_picture_ready(window) && std::chrono::steady_clock::now() < ready_deadline) {
+                if (wait_for_stop(50ms)) {
+                  return;
+                }
+                fit_big_picture(window);
+              }
+              wait_for_stop(cover_settle);
+            }
             return;
           }
           focus_cv_.wait_for(lock, focus_interval, [this]() {
@@ -1094,7 +1504,7 @@ namespace gamelink::shell {
        *
        * Remembers the last game window that was in front, and when the desktop has been in front for
        * watchdog_grace brings that window back, or Big Picture if the game window is gone or hidden (a game stuck
-       * while quitting, for example). An open Start menu, Search or flyout counts as the desktop, and one that stays
+       * while quitting, for example). Keeps Big Picture filling the streamed display meanwhile. An open Start menu, Search or flyout counts as the desktop, and one that stays
        * open for watchdog_grace is closed, even when it covers a game that is still the foreground window. Overlays
        * that do not close are left alone afterwards.
        */
@@ -1150,6 +1560,11 @@ namespace gamelink::shell {
             desktop_since = now;
           }
 
+          // Windows resizes Big Picture when the displays change, as at a reconnect; keep it filling the stream.
+          if (HWND big_picture = find_big_picture()) {
+            fit_big_picture(big_picture);
+          }
+
           const bool game_visible = game_window && IsWindow(game_window) && IsWindowVisible(game_window) && !IsIconic(game_window);
           const auto desktop_for = desktop_in_front ? std::chrono::duration_cast<std::chrono::milliseconds>(now - desktop_since) : 0ms;
           switch (windows::decide_focus(kind, game_visible, desktop_for, watchdog_grace)) {
@@ -1163,7 +1578,7 @@ namespace gamelink::shell {
                 BOOST_LOG(info) << "GameLink: the desktop was in front with no game window, bringing Big Picture back"sv;
                 game_window = nullptr;
                 if (HWND big_picture = find_big_picture()) {
-                  bring_to_front(big_picture);
+                  bring_big_picture_to_front(big_picture);
                 } else {
                   platf::open_url("steam://open/bigpicture");
                 }
@@ -1239,7 +1654,7 @@ namespace gamelink::shell::windows::desktop {
 
   bool show_big_picture() {
     if (HWND big_picture = find_big_picture()) {
-      return bring_to_front(big_picture);
+      return bring_big_picture_to_front(big_picture);
     }
     BOOST_LOG(info) << "GameLink: Big Picture is not open, asking Steam to open it"sv;
     platf::open_url("steam://open/bigpicture");

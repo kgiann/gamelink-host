@@ -22,6 +22,7 @@
 // local includes
 #include "src/gamelink/actions.h"
 #include "src/gamelink/steam.h"
+#include "src/gamelink/stream_shell.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
 #include "src/platform/windows/gamelink_shell.h"
@@ -250,6 +251,8 @@ namespace gamelink::actions {
       }
 
       bool launch_steam_app(std::uint32_t app_id) override {
+        // Stop the Steam focus started with the stream, so it does not pull Big Picture over the starting game.
+        shell::game_launching();
         platf::open_url(steam::launch_url(app_id));
         return true;
       }

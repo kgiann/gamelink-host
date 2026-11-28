@@ -141,8 +141,12 @@ namespace gamelink::shell {
     /**
      * @brief Start closing any open Start menu, Search or flyout and bringing Steam Big Picture to the foreground on
      *        the streamed display.
+     *
+     * @param restart_big_picture Restart Big Picture so it opens on the streamed display, playing Steam's startup
+     *                            movie. `false` for a direct launch, where the game follows at once: then Big Picture
+     *                            is only resized to the streamed display and not brought to the front.
      */
-    virtual void focus_steam() = 0;
+    virtual void focus_steam(bool restart_big_picture) = 0;
 
     /**
      * @brief Stop any focus attempt that is still running.
@@ -177,7 +181,7 @@ namespace gamelink::shell {
     void show_taskbar() override;
     bool hide_system_cursor() override;
     void show_system_cursor(bool after_crash) override;
-    void focus_steam() override;
+    void focus_steam(bool restart_big_picture) override;
     void stop_focus() override;
     void start_focus_watchdog() override;
     void stop_focus_watchdog() override;
@@ -197,6 +201,11 @@ namespace gamelink::shell {
    * @return `true` on Windows.
    */
   bool platform_supported();
+
+  /**
+   * @brief How long a client's direct launch request stays valid while its stream starts.
+   */
+  inline constexpr std::chrono::seconds direct_launch_max_age {60};
 
   /**
    * @brief Applies and reverts the stream shell around streaming sessions.
@@ -249,8 +258,25 @@ namespace gamelink::shell {
 
     /**
      * @brief Cancel a pending sleep because a client asked to launch or resume, before its stream starts.
+     *
+     * @param direct_launch Whether the client said it will launch a game as soon as the stream starts
+     *                      (`gamelinkDirectLaunch=1`); the stream that follows then does not restart Big Picture.
      */
-    void client_connecting();
+    void client_connecting(bool direct_launch = false);
+
+    /**
+     * @brief Whether the next stream start skips the Big Picture restart because a client asked for a direct launch.
+     *
+     * @return `true` while a direct launch request is pending and not older than direct_launch_max_age.
+     */
+    bool direct_launch_pending();
+
+    /**
+     * @brief Stop the Steam focus started with the stream, because a client asked to launch a game.
+     *
+     * Otherwise the Steam focus would keep pulling Big Picture over the game while the game starts.
+     */
+    void game_launching();
 
     /**
      * @brief Revert the shell when the last client disconnects and schedule sleep if configured.
@@ -354,6 +380,7 @@ namespace gamelink::shell {
     bool taskbar_hidden_ = false;  ///< Whether the taskbar is hidden by this controller.
     bool system_cursor_hidden_ = false;  ///< Whether the system cursors are blanked by this controller.
     bool watchdog_running_ = false;  ///< Whether the focus watchdog is running.
+    std::optional<std::chrono::steady_clock::time_point> direct_launch_;  ///< When a client asked for a direct launch.
 
     std::mutex sleep_mutex_;  ///< Guards the sleep timer.
     std::condition_variable sleep_cv_;  ///< Wakes the sleep timer when it is cancelled.
@@ -382,8 +409,15 @@ namespace gamelink::shell {
 
   /**
    * @brief Notify the process-wide controller that a client asked to launch or resume. Does nothing before init().
+   *
+   * @param direct_launch Whether the client will launch a game as soon as the stream starts.
    */
-  void client_connecting();
+  void client_connecting(bool direct_launch = false);
+
+  /**
+   * @brief Notify the process-wide controller that a client asked to launch a game. Does nothing before init().
+   */
+  void game_launching();
 
   /**
    * @brief Ask the process-wide controller to put the host to sleep after @p delay.

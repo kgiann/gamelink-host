@@ -75,6 +75,7 @@ TEST(WindowsGameLinkShellTest, RecognisesDesktopWindowClasses) {
   EXPECT_TRUE(is_shell_class(L"WorkerW"));
   EXPECT_TRUE(is_shell_class(L"Shell_TrayWnd"));
   EXPECT_TRUE(is_shell_class(L"Shell_SecondaryTrayWnd"));
+  EXPECT_TRUE(is_shell_class(gamelink::shell::windows::desktop_cover_class));
   EXPECT_FALSE(is_shell_class(L"CabinetWClass"));
   EXPECT_FALSE(is_shell_class(L"SDL_app"));
 }
@@ -144,6 +145,80 @@ TEST(WindowsGameLinkShellTest, FocusWatchdogActsOnlyAfterTheDesktopStaysInFront)
   EXPECT_EQ(decide_focus(desktop, true, 5s, grace), focus_game);
   EXPECT_EQ(decide_focus(desktop, false, 5s, grace), focus_big_picture);
   EXPECT_EQ(decide_focus(desktop, false, 30s, grace), focus_big_picture);
+}
+
+TEST(WindowsGameLinkShellTest, BigPictureIsFittedUnlessItFillsTheStreamedMonitor) {
+  using gamelink::shell::windows::big_picture_needs_fit;
+  using gamelink::shell::windows::rect_t;
+  const rect_t monitor {0, 0, 3840, 2160};
+  EXPECT_FALSE(big_picture_needs_fit({0, 0, 3840, 2160}, monitor, false));
+  // What Windows left after the virtual display replaced the physical monitor at a reconnect.
+  EXPECT_TRUE(big_picture_needs_fit({0, 0, 1920, 1080}, monitor, false));
+  EXPECT_TRUE(big_picture_needs_fit({0, 0, 5120, 2160}, monitor, false));
+  EXPECT_TRUE(big_picture_needs_fit({7680, 0, 10560, 1620}, monitor, false));
+  EXPECT_TRUE(big_picture_needs_fit({1, 0, 3840, 2160}, monitor, false));
+  EXPECT_TRUE(big_picture_needs_fit({0, 1, 3840, 2160}, monitor, false));
+  EXPECT_TRUE(big_picture_needs_fit({0, 0, 3840, 2159}, monitor, false));
+  EXPECT_FALSE(big_picture_needs_fit({0, 0, 1920, 1080}, monitor, true));
+  EXPECT_FALSE(big_picture_needs_fit({-1920, 0, 0, 1080}, {-1920, 0, 0, 1080}, false));
+}
+
+TEST(WindowsGameLinkShellTest, RestartedBigPictureIsShownOnceItIsInFrontAndFillsTheStream) {
+  using gamelink::shell::windows::big_picture_ready;
+  const gamelink::shell::windows::rect_t monitor {0, 0, 3840, 2160};
+  EXPECT_TRUE(big_picture_ready(true, {0, 0, 3840, 2160}, monitor));
+  // Opening in a window before it goes fullscreen, or still behind Steam's own window.
+  EXPECT_FALSE(big_picture_ready(true, {0, 0, 2879, 1710}, monitor));
+  EXPECT_FALSE(big_picture_ready(false, {0, 0, 3840, 2160}, monitor));
+  EXPECT_FALSE(big_picture_ready(false, {0, 0, 1920, 1080}, monitor));
+}
+
+TEST(WindowsGameLinkShellTest, DesktopCoverStaysDirectlyInFrontOfTheDesktop) {
+  using enum gamelink::shell::windows::z_kind_e;
+  using gamelink::shell::windows::place_cover;
+
+  // Already behind every application window and in front of the desktop.
+  auto placement = place_cover({other, window, window, cover, desktop, desktop});
+  EXPECT_FALSE(placement.move);
+  placement = place_cover({window, other, cover, other, desktop});
+  EXPECT_FALSE(placement.move);
+
+  // An application window behind the cover, as a game that went to the back: the cover goes behind it.
+  placement = place_cover({window, cover, other, window, desktop});
+  EXPECT_TRUE(placement.move);
+  ASSERT_TRUE(placement.below);
+  EXPECT_EQ(*placement.below, 3u);
+
+  // The desktop came to the front, as with Show desktop: the cover goes behind the last window before it.
+  placement = place_cover({window, desktop, other, cover});
+  EXPECT_TRUE(placement.move);
+  ASSERT_TRUE(placement.below);
+  EXPECT_EQ(*placement.below, 0u);
+
+  // Nothing but the desktop: the cover goes to the top.
+  placement = place_cover({desktop, cover});
+  EXPECT_TRUE(placement.move);
+  EXPECT_FALSE(placement.below);
+  placement = place_cover({other, desktop, window, cover});
+  EXPECT_TRUE(placement.move);
+  EXPECT_FALSE(placement.below);
+
+  // A new cover is placed behind the last window in front of the desktop.
+  placement = place_cover({window, other, window, other, desktop});
+  EXPECT_TRUE(placement.move);
+  ASSERT_TRUE(placement.below);
+  EXPECT_EQ(*placement.below, 2u);
+
+  // Without a desktop window, the cover belongs behind every window.
+  placement = place_cover({window, cover, other});
+  EXPECT_FALSE(placement.move);
+  placement = place_cover({cover, window});
+  EXPECT_TRUE(placement.move);
+  ASSERT_TRUE(placement.below);
+  EXPECT_EQ(*placement.below, 1u);
+  placement = place_cover({});
+  EXPECT_TRUE(placement.move);
+  EXPECT_FALSE(placement.below);
 }
 
 TEST(WindowsGameLinkShellTest, FocusWatchdogStartsAndStopsCleanly) {

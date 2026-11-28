@@ -69,7 +69,7 @@ the first client connects and are undone when the last one disconnects.
 | Option                         | Default    | Effect                                                                                     |
 |--------------------------------|------------|--------------------------------------------------------------------------------------------|
 | `gamelink_hide_cursor`         | `enabled`  | Keep the cursor out of the stream; on Windows also blank the system cursors.                |
-| `gamelink_hide_taskbar`        | `enabled`  | Hide `Shell_TrayWnd` and every `Shell_SecondaryTrayWnd`, and keep them hidden. Windows.     |
+| `gamelink_hide_taskbar`        | `enabled`  | Hide the taskbars and keep them hidden; cover the desktop with black. Windows.              |
 | `gamelink_focus_steam`         | `enabled`  | Close Start or flyouts, park the cursor, reopen Big Picture on the streamed display.         |
 | `gamelink_keep_focus`          | `enabled`  | Bring the game or Big Picture back, or close Start or a flyout, after 5 s in front.         |
 | `gamelink_sleep_on_disconnect` | `enabled`  | Sleep the host after the last client disconnects, unless one reconnects first. Windows.     |
@@ -86,13 +86,25 @@ Details:
   one (a `EVENT_OBJECT_SHOW` hook), when Explorer restarts (`TaskbarCreated`) and every second as a fallback. While the
   taskbar is hidden, `gamelink_shell.state` exists in the config directory. At startup the host shows the taskbar
   if that file exists or the option is on, so a crash or a killed process never leaves it hidden for longer than the
-  restart of the host. The host runs as `SYSTEM` in the console session (session 1 on g1, same as Explorer), which is
+  restart of the host. The same thread keeps a black window (`GameLinkDesktopCover`) over the streamed display,
+  directly in front of the desktop and behind every application window, so the desktop, its icons and its wallpaper
+  never show in the stream, for example between two games or while Big Picture comes back. It never takes the
+  foreground, is not in Alt+Tab, and goes away with the host, so there is nothing to undo after a crash. The host runs
+  as `SYSTEM` in the console session (session 1 on g1, same as Explorer), which is
   what makes these window calls possible from the service.
 - **Steam focus:** the streamed display is the one `output_name` maps to, or the primary display. If a game is
   running (a fullscreen window that is not Steam's is in front, or Steam's `RunningAppID` for the console user is set,
   which also catches a game left in the background after a wake), it does nothing. Otherwise it moves the
-  cursor to the right edge of the streamed display, closes Big Picture (`steam://close/bigpicture`) and reopens it so it
-  opens there, then retries bringing it to the front for 20 s. Games that open on the monitor under the cursor or where
+  cursor to the right edge of the streamed display, closes Big Picture (`steam://close/bigpicture`) and reopens it so
+  it opens there, then retries bringing it to the front for 20 s; the reopened Big Picture plays Steam's startup movie.
+  Meanwhile the desktop cover (see Taskbar) is raised on top of everything, so Steam's own window and Big Picture
+  opening in a window before it goes fullscreen never show; it drops back once Big Picture is in front and fills the
+  stream (at most 6 s).
+  A client that will launch a game as soon as the stream starts (the GameLink client's Top Shelf) adds
+  `gamelinkDirectLaunch=1` to its `/launch` or `/resume` request: that stream does not restart Big Picture, so no
+  startup movie or its sound plays before the game, and Big Picture is only resized to the streamed display. A Steam
+  launch (`/gamelink/steam/launch`) also stops a focus still running, so it does not pull Big Picture over the game.
+  Games that open on the monitor under the cursor or where
   Big Picture is then use the streamed display; a game that remembers its own monitor can still pick another one while
   a physical monitor is on (set its display to Auto or primary). To get past Windows' foreground lock it tries
   `SetForegroundWindow`, then attaching to the foreground thread's input, then a synthetic Alt tap.
@@ -100,7 +112,11 @@ Details:
   last application window in front (the game, its launcher, a dialog). When the desktop, the taskbar or Explorer (or no
   window) has been in front for 5 s, it brings that window back, or Big Picture if it is gone, hidden or minimised, as
   when a game hangs while quitting. It never takes the foreground from an application or from Steam, so Steam's overlay
-  and dialogs still work; a local user clicking the desktop during a stream gets Big Picture back after 5 s.
+  and dialogs still work; a local user clicking the desktop during a stream gets Big Picture back after 5 s. It also
+  keeps Big Picture filling the streamed display: Windows moves and resizes windows when the virtual display and the
+  physical monitor swap at each disconnect and reconnect, and Big Picture does not size itself back, so after a game
+  it could come back at a quarter of the display. Bringing Big Picture to the front (Steam focus, keep focus,
+  `quit_game`, `focus_steam`) resizes it too.
 - **Sleep:** `SetSuspendState` (sleep, not hibernate, wake events allowed so Wake-on-LAN keeps working). A client's launch or
   resume request during the grace period cancels it, before its stream starts; the log says `GameLink: sleep cancelled`.
 - **Client detection:** `/serverinfo` always has `<GameLinkVersion>1</GameLinkVersion>` and

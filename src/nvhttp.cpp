@@ -1485,7 +1485,7 @@ namespace nvhttp {
    */
   void launch(bool &host_audio, resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
-    gamelink::shell::client_connecting();
+    gamelink::shell::client_connecting(get_arg(request->parse_query_string(), "gamelinkDirectLaunch", "0") == "1");
 
     pt::ptree tree;
     bool revert_display_configuration {false};
@@ -1604,7 +1604,7 @@ namespace nvhttp {
    */
   void resume(bool &host_audio, resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
-    gamelink::shell::client_connecting();
+    gamelink::shell::client_connecting(get_arg(request->parse_query_string(), "gamelinkDirectLaunch", "0") == "1");
 
     pt::ptree tree;
     auto g = util::fail_guard([&]() {

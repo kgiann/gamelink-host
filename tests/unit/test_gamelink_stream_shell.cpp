@@ -36,6 +36,7 @@ namespace {
     std::atomic<int> show_cursor {0};  ///< show_system_cursor(false) calls.
     std::atomic<int> show_cursor_after_crash {0};  ///< show_system_cursor(true) calls.
     std::atomic<int> focus {0};  ///< focus_steam() calls.
+    std::atomic<int> focus_without_restart {0};  ///< focus_steam(false) calls, for direct launches.
     std::atomic<int> stop_focus {0};  ///< stop_focus() calls.
     std::atomic<int> start_watchdog {0};  ///< start_focus_watchdog() calls.
     std::atomic<int> stop_watchdog {0};  ///< stop_focus_watchdog() calls.
@@ -77,8 +78,11 @@ namespace {
       ++(after_crash ? calls_->show_cursor_after_crash : calls_->show_cursor);
     }
 
-    void focus_steam() override {
+    void focus_steam(bool restart_big_picture) override {
       ++calls_->focus;
+      if (!restart_big_picture) {
+        ++calls_->focus_without_restart;
+      }
     }
 
     void stop_focus() override {
@@ -338,7 +342,7 @@ TEST(GameLinkShellFeaturesTest, NullBackendDoesNothing) {
   backend.show_system_cursor(false);
   EXPECT_FALSE(backend.sleep());
   backend.show_taskbar();
-  backend.focus_steam();
+  backend.focus_steam(true);
   backend.stop_focus();
   backend.start_focus_watchdog();
   backend.stop_focus_watchdog();
@@ -524,6 +528,71 @@ TEST_F(GameLinkShellTest, SteamFocusRequestedOnStartAndStoppedOnStop) {
   const int stops_before = calls_->stop_focus;
   controller->stream_stopped(options);
   EXPECT_EQ(calls_->stop_focus, stops_before + 1);
+}
+
+TEST_F(GameLinkShellTest, DirectLaunchSkipsTheBigPictureRestartForTheNextStreamOnly) {
+  auto controller = make_controller();
+  const gamelink::shell::config_t options {.focus_steam = true};
+  EXPECT_FALSE(controller->direct_launch_pending());
+
+  controller->client_connecting(true);
+  EXPECT_TRUE(controller->direct_launch_pending());
+  controller->stream_started(options);
+  EXPECT_EQ(calls_->focus, 1);
+  EXPECT_EQ(calls_->focus_without_restart, 1);
+  EXPECT_FALSE(controller->direct_launch_pending());
+  controller->stream_stopped(options);
+
+  // The next connect without the hint lands in Big Picture again, which is restarted.
+  controller->client_connecting();
+  controller->stream_started(options);
+  EXPECT_EQ(calls_->focus, 2);
+  EXPECT_EQ(calls_->focus_without_restart, 1);
+  controller->stream_stopped(options);
+
+  // A plain connect after a direct launch request replaces it.
+  controller->client_connecting(true);
+  controller->client_connecting(false);
+  EXPECT_FALSE(controller->direct_launch_pending());
+  controller->stream_started(options);
+  EXPECT_EQ(calls_->focus_without_restart, 1);
+}
+
+TEST_F(GameLinkShellTest, DirectLaunchRequestIsDroppedWhenSteamFocusIsOff) {
+  auto controller = make_controller();
+  controller->client_connecting(true);
+  controller->stream_started({});
+  EXPECT_EQ(calls_->focus, 0);
+  EXPECT_FALSE(controller->direct_launch_pending());
+}
+
+TEST_F(GameLinkShellTest, GlobalDirectLaunchHintReachesTheController) {
+  gamelink::shell::client_connecting(true);
+  auto guard = gamelink::shell::init(state_file_);
+  ASSERT_NE(guard, nullptr);
+  gamelink::shell::client_connecting(true);
+  gamelink::shell::client_connecting();
+}
+
+TEST_F(GameLinkShellTest, GameLaunchStopsTheSteamFocusButNotTheWatchdog) {
+  auto controller = make_controller();
+  const gamelink::shell::config_t options {.focus_steam = true, .keep_focus = true};
+  controller->stream_started(options);
+  const int stops_before = calls_->stop_focus;
+  controller->game_launching();
+  EXPECT_EQ(calls_->stop_focus, stops_before + 1);
+  EXPECT_EQ(calls_->stop_watchdog, 0);
+  // A launch with no stream, or a second one, only stops the already stopped focus again.
+  controller->game_launching();
+  EXPECT_EQ(calls_->stop_focus, stops_before + 2);
+  EXPECT_EQ(calls_->focus, 1);
+}
+
+TEST_F(GameLinkShellTest, GlobalGameLaunchHookNeedsInit) {
+  gamelink::shell::game_launching();
+  auto guard = gamelink::shell::init(state_file_);
+  ASSERT_NE(guard, nullptr);
+  gamelink::shell::game_launching();
 }
 
 TEST_F(GameLinkShellTest, FocusWatchdogRunsOnlyWhileStreaming) {

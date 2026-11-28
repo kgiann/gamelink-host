@@ -6,10 +6,13 @@
 
 // standard includes
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 /**
  * @brief Helpers of the Windows GameLink stream shell backend that do not need a desktop.
@@ -75,7 +78,7 @@ namespace gamelink::shell::windows {
    * @brief Whether a window class belongs to the desktop or taskbar rather than an application.
    *
    * @param class_name Window class name.
-   * @return `true` for `Progman`, `WorkerW` and the taskbar classes.
+   * @return `true` for `Progman`, `WorkerW`, the taskbar classes and the host's own desktop cover.
    */
   bool is_shell_class(std::wstring_view class_name);
 
@@ -154,6 +157,64 @@ namespace gamelink::shell::windows {
    * @return The action to take.
    */
   focus_action_e decide_focus(foreground_e foreground, bool game_window_visible, std::chrono::milliseconds desktop_for, std::chrono::milliseconds grace);
+
+  /**
+   * @brief Whether Big Picture must be resized to fill the streamed monitor.
+   *
+   * Windows moves and resizes windows when monitors come and go, as when the virtual display replaces the physical
+   * monitor at connect and the other way round at disconnect. Big Picture does not size itself back, so after a
+   * reconnect it can cover only part of the streamed display, for example 1920x1080 of 3840x2160.
+   *
+   * @param window Big Picture's window rectangle.
+   * @param monitor Rectangle of the streamed monitor.
+   * @param minimised Whether Big Picture is minimised; a minimised window is restored before it is fitted.
+   * @return `true` if the window is not minimised and its rectangle differs from the monitor's.
+   */
+  bool big_picture_needs_fit(const rect_t &window, const rect_t &monitor, bool minimised);
+
+  /**
+   * @brief Whether a restarted Big Picture can be shown in the stream.
+   *
+   * While Big Picture restarts at a connect, the desktop cover hides Steam's own window and the new Big Picture
+   * opening in a window before it goes fullscreen; it drops once this is true.
+   *
+   * @param in_front Whether Big Picture is the foreground window.
+   * @param window Big Picture's window rectangle.
+   * @param monitor Rectangle of the streamed monitor.
+   * @return `true` if Big Picture is in front and exactly fills the monitor.
+   */
+  bool big_picture_ready(bool in_front, const rect_t &window, const rect_t &monitor);
+
+  /**
+   * @brief Class name of the black window that covers the desktop on the streamed display while streaming.
+   */
+  inline constexpr std::wstring_view desktop_cover_class = L"GameLinkDesktopCover";
+
+  /**
+   * @brief A top-level window, as the desktop cover's z-order placement sees it.
+   */
+  enum class z_kind_e {
+    cover,  ///< The desktop cover itself.
+    desktop,  ///< A visible desktop window (`Progman` or `WorkerW`).
+    window,  ///< A visible, non-topmost application window, which must stay in front of the cover.
+    other,  ///< A hidden, minimised, empty or topmost window, which does not matter.
+  };
+
+  /**
+   * @brief Where the desktop cover goes in the z-order.
+   */
+  struct cover_placement_t {
+    bool move = false;  ///< Whether the cover must move.
+    std::optional<std::size_t> below;  ///< Window to put the cover directly below, as an index; empty for the top.
+  };
+
+  /**
+   * @brief Decide where the desktop cover goes: directly in front of the desktop and behind every application window.
+   *
+   * @param z_order Top-level windows from the top of the z-order to the bottom.
+   * @return Whether to move the cover and where. A missing cover is placed as if it existed at the bottom.
+   */
+  cover_placement_t place_cover(const std::vector<z_kind_e> &z_order);
 }  // namespace gamelink::shell::windows
 
 /**
@@ -189,7 +250,7 @@ namespace gamelink::shell::windows::desktop {
   foreground_info_t foreground();
 
   /**
-   * @brief Bring Big Picture to the front on the streamed display, or ask Steam to open it. Call inside run().
+   * @brief Bring Big Picture to the front, filling the streamed display, or ask Steam to open it. Call inside run().
    *
    * Never closes Big Picture, unlike the stream shell's focus at stream start.
    *
