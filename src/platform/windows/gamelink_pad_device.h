@@ -25,6 +25,8 @@
 namespace gamelink::pad::win {
   inline constexpr unsigned max_slots = node_count;  ///< Pad device nodes: four per kind (Switch Pro, DualSense, Xbox).
   inline constexpr wchar_t hardware_id[] = L"ROOT\\GAMELINKPAD";  ///< Hardware ID the driver INF matches.
+  /// First hardware ID of the Xbox nodes; HIDClass names their HID collection `HID\VID_045E&PID_0B13&IG_00` after it.
+  inline constexpr wchar_t xbox_hardware_id[] = L"GAMELINKPAD\\VID_045E&PID_0B13&IG_00";
   inline constexpr wchar_t compatible_id[] = L"GAMELINKPAD\\BTHENUM";  ///< Marks the pads as Bluetooth for SDL.
 
   /**
@@ -40,6 +42,20 @@ namespace gamelink::pad::win {
    * @return The string followed by two NUL characters.
    */
   std::wstring multi_sz(const std::wstring &value);
+
+  /**
+   * @brief Hardware IDs of a slot's node.
+   *
+   * @details Every node has `ROOT\GAMELINKPAD`, which the driver INF matches. Xbox nodes have
+   * `xbox_hardware_id` in front of it. HIDClass derives the pad's HID collection IDs from its parent's
+   * hardware IDs, so an Xbox pad's collection becomes `HID\VID_045E&PID_0B13&IG_00`, which Windows'
+   * own xinputhid.inf matches: it puts the xinputhid filter on the collection, as on a real Xbox pad,
+   * and XInput lists the pad. Without it SDL, and so Steam, ignores the pad: SDL leaves Xbox pads on
+   * Windows to XInput and skips them in its HID and DirectInput backends.
+   * @param slot The slot.
+   * @return The IDs as a REG_MULTI_SZ value.
+   */
+  std::wstring hardware_ids(unsigned slot);
 
   /**
    * @brief Check that an instance ID belongs to a GameLink pad and get its slot.
@@ -67,8 +83,9 @@ namespace gamelink::pad::win {
 
   /**
    * @brief Create a slot's node and install the GameLink pad driver from the driver store on it.
-   * @details Does nothing if the node exists. Needs administrator rights and the driver package in
-   * the driver store (`pnputil /add-driver gamelinkpad.inf`).
+   * @details Does nothing if the node exists with the right hardware IDs; a node with other IDs, such as
+   * an Xbox node from an older install, is removed and created again. Needs administrator rights and the
+   * driver package in the driver store (`pnputil /add-driver gamelinkpad.inf`).
    * @param slot The slot.
    * @return ERROR_SUCCESS or a Win32 error.
    */

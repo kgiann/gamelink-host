@@ -7,8 +7,11 @@
 #include "../tests_common.h"
 
 // standard includes
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <map>
+#include <utility>
 #include <vector>
 
 // local includes
@@ -312,6 +315,77 @@ TEST(GameLinkPadKinds, XboxRumble) {
   EXPECT_TRUE(device.handle_output(rumble.data(), rumble.size()));
   EXPECT_EQ(device.feedback().low_frequency, 65500);
   EXPECT_EQ(device.feedback().high_frequency, 32750);
+}
+
+namespace {
+  /**
+   * @brief Report sizes a HID report descriptor declares.
+   * @param d The descriptor.
+   * @return Bits per (main item tag, report ID); main item tags are 0x80 input, 0x90 output, 0xB0 feature.
+   */
+  std::map<std::pair<std::uint8_t, std::uint8_t>, unsigned> report_bits(const std::vector<std::uint8_t> &d) {
+    std::map<std::pair<std::uint8_t, std::uint8_t>, unsigned> bits;
+    unsigned size = 0;
+    unsigned count = 0;
+    std::uint8_t id = 0;
+    for (std::size_t i = 0; i < d.size();) {
+      const std::uint8_t prefix = d[i];
+      const std::size_t length = (prefix & 0x03) == 3 ? 4 : prefix & 0x03;
+      unsigned value = 0;
+      for (std::size_t b = 0; b < length && i + 1 + b < d.size(); ++b) {
+        value |= static_cast<unsigned>(d[i + 1 + b]) << (8 * b);
+      }
+      switch (prefix & 0xFC) {
+        case 0x74:  // Report Size.
+          size = value;
+          break;
+        case 0x94:  // Report Count.
+          count = value;
+          break;
+        case 0x84:  // Report ID.
+          id = static_cast<std::uint8_t>(value);
+          break;
+        case 0x80:  // Input.
+        case 0x90:  // Output.
+        case 0xB0:  // Feature.
+          bits[{static_cast<std::uint8_t>(prefix & 0xFC), id}] += size * count;
+          break;
+        default:
+          break;
+      }
+      i += 1 + length;
+    }
+    return bits;
+  }
+}  // namespace
+
+/**
+ * @brief The Xbox descriptor is the real controller's Bluetooth one, whose reports match what the pad sends and reads.
+ */
+TEST(GameLinkPadKinds, XboxDescriptorMatchesReports) {
+  const auto &d = pad::xbox::report_descriptor();
+  // The usages xinputhid reads: X/Y and Z/Rz sticks, Brake and Accelerator triggers, the hat, 15 buttons and Record.
+  const std::vector<std::uint8_t> sticks {0x09, 0x30, 0x09, 0x31};
+  const std::vector<std::uint8_t> right_stick {0x09, 0x32, 0x09, 0x35};
+  const std::vector<std::uint8_t> brake {0x05, 0x02, 0x09, 0xC5};
+  const std::vector<std::uint8_t> share {0x05, 0x0C, 0x0A, 0xB2, 0x00};
+  for (const auto *needle : {&sticks, &right_stick, &brake, &share}) {
+    EXPECT_NE(std::search(d.begin(), d.end(), needle->begin(), needle->end()), d.end());
+  }
+  const auto bits = report_bits(d);
+  EXPECT_EQ(bits.at({0x80, pad::xbox::report_state}), (pad::xbox::state_size - 1) * 8);
+  EXPECT_EQ(bits.at({0x90, pad::xbox::output_rumble}), (pad::xbox::rumble_size - 1) * 8);
+  EXPECT_EQ(bits.at({0x80, pad::xbox::report_battery}), (pad::xbox::battery_size - 1) * 8);
+  for (const auto id : {pad::feature_host_state, pad::feature_feedback, pad::feature_unplug}) {
+    EXPECT_EQ(bits.at({0xB0, id}), (pad::feature_report_size - 1) * 8);
+  }
+  // Reads always return the longest input report, so the state report must be it.
+  for (const auto &[key, value] : bits) {
+    if (key.first == 0x80) {
+      EXPECT_LE(value, bits.at({0x80, pad::xbox::report_state}));
+    }
+  }
+  EXPECT_EQ(d.back(), 0xC0);
 }
 
 /**

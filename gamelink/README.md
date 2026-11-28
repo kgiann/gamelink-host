@@ -160,8 +160,8 @@ with `auto` each controller can be a different kind.
 | Kind | Nodes | IDs | Battery in Steam | Gyro | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Switch Pro | `0000`-`0003` | 057E:2009 | yes | yes | Checked on g1. Touchpad dropped. |
-| DualSense | `0004`-`0007` | 054C:0CE6 | expected | yes | Follows SDL's HIDAPI PS5 Bluetooth path. Touchpad not forwarded yet. |
-| Xbox | `0008`-`0011` | 045E:0B13 | expected | no | SDL 3.4+ leaves Windows HID Xbox pads to XInput, which needs Microsoft's xinputhid filter this pad does not have, so Steam may ignore it. Check on g1 before relying on it; until then prefer `PlayStation` for Xbox controllers in the client. |
+| DualSense | `0004`-`0007` | 054C:0CE6 | expected | yes | Steam opens it as Bluetooth (checked on g1 with `gamelinkpadctl test 4`). Follows SDL's HIDAPI PS5 Bluetooth path. Touchpad not forwarded yet. |
+| Xbox | `0008`-`0011` | 045E:0B13 | no | no | Checked on g1. Steam opens it through Windows' xinputhid filter and XInput (see below), which give it no battery level. |
 
 How it works:
 
@@ -175,6 +175,14 @@ How it works:
 - Each pad is a root device node `ROOT\GAMELINKPAD\0000`-`0011` with the compatible ID `GAMELINKPAD\BTHENUM`. SDL only
   looks for the substring `BTHENUM`, and no Windows INF matches this ID, so driver ranking cannot pick the inbox
   Bluetooth HID driver instead.
+- Xbox pads need Microsoft's xinputhid filter. On Windows, SDL (and so Steam) treats a 045E:0B13 pad as an XInput
+  device: its DirectInput backend skips it, and its HID backend skips every `\\?\HID#` Xbox pad. Without xinputhid,
+  XInput never lists the pad, so Steam never opens it. So the Xbox nodes' first hardware ID is
+  `GAMELINKPAD\VID_045E&PID_0B13&IG_00` (then `ROOT\GAMELINKPAD` for the driver INF). HIDClass names a pad's HID
+  collection after its parent's hardware IDs, which makes it `HID\VID_045E&PID_0B13&IG_00`. Windows' own
+  `xinputhid.inf` matches that ID and puts the filter on the collection, as for a real pad. xinputhid reads the pad by its
+  usages, so the Xbox pad presents the real controller's Bluetooth report descriptor, with GameLink's battery and
+  feature reports added as vendor reports at the end.
 - The host enables a node when a client controller arrives and turns it off when the controller leaves or its client
   disconnects, so idle pads are not in Steam's list. A pad appears about 35 ms after enabling. The host sends state
   with vendor feature report 0xA0 and polls rumble from 0xA1 every 4 ms. At startup it turns off any pad a crash left
@@ -219,7 +227,8 @@ Windows takes the new package. Existing nodes pick it up when they are next enab
 `pnputil /restart-device "ROOT\GAMELINKPAD\0000"`.
 
 `install-driver.ps1` creates all twelve nodes; run it again after updating from a four-node install to add the
-DualSense and Xbox nodes.
+DualSense and Xbox nodes. It also removes and recreates Xbox nodes from installs before 2026-11-28, which lack the
+xinputhid hardware ID.
 
 `gamelinkpadctl.exe` (elevated) checks a pad without a stream (`N` is the node, 0-11):
 

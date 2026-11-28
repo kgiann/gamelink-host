@@ -2,11 +2,12 @@
  * @file src/gamelink/pad/xbox.h
  * @brief GameLink pad: an Xbox Wireless Controller (Series X|S) connected over Bluetooth.
  *
- * @details Follows what SDL's HIDAPI Xbox One driver (src/joystick/hidapi/SDL_hidapi_xboxone.c)
- * reads and writes over Bluetooth: the 17-byte 0x01 state report, the 0x04 battery report and the
- * 0x03 rumble output report. Caveat: SDL 3.4 and later leave Windows HID Xbox pads to XInput and
- * GameInput, which rely on Microsoft's xinputhid filter that this pad does not have, so whether
- * Steam picks it up depends on which SDL logic Steam runs. Check it on the host before relying on it.
+ * @details Presents the real controller's Bluetooth report descriptor and reports: the 17-byte 0x01
+ * state report and the 0x03 rumble output report, which SDL's HIDAPI Xbox One driver
+ * (src/joystick/hidapi/SDL_hidapi_xboxone.c) also reads, plus a vendor 0x04 battery report. On
+ * Windows, SDL (and so Steam) leaves HID Xbox pads to XInput, so the pad is only usable with
+ * Microsoft's xinputhid filter on its HID collection. The host's node IDs get it there; see
+ * `gamelink::pad::win::hardware_ids`.
  */
 #pragma once
 

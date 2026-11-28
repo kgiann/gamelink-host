@@ -2,9 +2,11 @@
  * @file src/gamelink/pad/xbox.cpp
  * @brief GameLink pad: an Xbox Wireless Controller (Series X|S) connected over Bluetooth.
  *
- * @details Report layouts follow SDL's HIDAPI Xbox One driver (SDL_hidapi_xboxone.c): the
- * Bluetooth state report from HIDAPI_DriverXboxOneBluetooth_HandleStatePacket, the battery report
- * from HIDAPI_DriverXboxOne_HandleBatteryPacket and rumble from HIDAPI_DriverXboxOne_UpdateRumble.
+ * @details The report descriptor is the real controller's Bluetooth descriptor, which Windows'
+ * xinputhid filter reads. Report layouts match it and SDL's HIDAPI Xbox One driver
+ * (SDL_hidapi_xboxone.c): the Bluetooth state report from
+ * HIDAPI_DriverXboxOneBluetooth_HandleStatePacket, the battery report from
+ * HIDAPI_DriverXboxOne_HandleBatteryPacket and rumble from HIDAPI_DriverXboxOne_UpdateRumble.
  */
 // local includes
 #include "xbox.h"
@@ -99,32 +101,159 @@ namespace gamelink::pad {
 
     const std::vector<std::uint8_t> &report_descriptor() {
       static const std::vector<std::uint8_t> descriptor = [] {
+        // The descriptor a real Xbox Wireless Controller (045E:0B13) sends over Bluetooth, byte for byte up to the
+        // rumble collection. Windows' xinputhid filter (and so XInput, and SDL and Steam through it) reads the pad
+        // by these usages, so the layout must stay as the controller declares it: 0x01 is the 17-byte state
+        // report `state_report` builds, 0x03 the 9-byte rumble report `handle_output` reads.
+        // clang-format off
         std::vector<std::uint8_t> d = {
-          0x05,
-          0x01,  // Usage Page (Generic Desktop)
-          0x09,
-          0x05,  // Usage (Gamepad)
-          0xA1,
-          0x01,  // Collection (Application)
-          0x06,
-          0x00,
-          0xFF,  //   Usage Page (Vendor 0xFF00)
-          0x15,
-          0x00,  //   Logical Minimum (0)
-          0x26,
-          0xFF,
-          0x00,  //   Logical Maximum (255)
-          0x75,
-          0x08,  //   Report Size (8)
+          0x05, 0x01,  // Usage Page (Generic Desktop)
+          0x09, 0x05,  // Usage (Gamepad)
+          0xA1, 0x01,  // Collection (Application)
+          0x85, 0x01,  //   Report ID (1)
+          0x09, 0x01,  //   Usage (Pointer)
+          0xA1, 0x00,  //   Collection (Physical)
+          0x09, 0x30,  //     Usage (X)
+          0x09, 0x31,  //     Usage (Y)
+          0x15, 0x00,  //     Logical Minimum (0)
+          0x27, 0xFF, 0xFF, 0x00, 0x00,  //     Logical Maximum (65535)
+          0x95, 0x02,  //     Report Count (2)
+          0x75, 0x10,  //     Report Size (16)
+          0x81, 0x02,  //     Input (Data, Variable, Absolute)
+          0xC0,  //   End Collection
+          0x09, 0x01,  //   Usage (Pointer)
+          0xA1, 0x00,  //   Collection (Physical)
+          0x09, 0x32,  //     Usage (Z)
+          0x09, 0x35,  //     Usage (Rz)
+          0x15, 0x00,  //     Logical Minimum (0)
+          0x27, 0xFF, 0xFF, 0x00, 0x00,  //     Logical Maximum (65535)
+          0x95, 0x02,  //     Report Count (2)
+          0x75, 0x10,  //     Report Size (16)
+          0x81, 0x02,  //     Input (Data, Variable, Absolute)
+          0xC0,  //   End Collection
+          0x05, 0x02,  //   Usage Page (Simulation Controls)
+          0x09, 0xC5,  //   Usage (Brake)
+          0x15, 0x00,  //   Logical Minimum (0)
+          0x26, 0xFF, 0x03,  //   Logical Maximum (1023)
+          0x95, 0x01,  //   Report Count (1)
+          0x75, 0x0A,  //   Report Size (10)
+          0x81, 0x02,  //   Input (Data, Variable, Absolute)
+          0x15, 0x00,  //   Logical Minimum (0)
+          0x25, 0x00,  //   Logical Maximum (0)
+          0x75, 0x06,  //   Report Size (6)
+          0x95, 0x01,  //   Report Count (1)
+          0x81, 0x03,  //   Input (Constant, Variable, Absolute)
+          0x05, 0x02,  //   Usage Page (Simulation Controls)
+          0x09, 0xC4,  //   Usage (Accelerator)
+          0x15, 0x00,  //   Logical Minimum (0)
+          0x26, 0xFF, 0x03,  //   Logical Maximum (1023)
+          0x95, 0x01,  //   Report Count (1)
+          0x75, 0x0A,  //   Report Size (10)
+          0x81, 0x02,  //   Input (Data, Variable, Absolute)
+          0x15, 0x00,  //   Logical Minimum (0)
+          0x25, 0x00,  //   Logical Maximum (0)
+          0x75, 0x06,  //   Report Size (6)
+          0x95, 0x01,  //   Report Count (1)
+          0x81, 0x03,  //   Input (Constant, Variable, Absolute)
+          0x05, 0x01,  //   Usage Page (Generic Desktop)
+          0x09, 0x39,  //   Usage (Hat Switch)
+          0x15, 0x01,  //   Logical Minimum (1)
+          0x25, 0x08,  //   Logical Maximum (8)
+          0x35, 0x00,  //   Physical Minimum (0)
+          0x46, 0x3B, 0x01,  //   Physical Maximum (315)
+          0x66, 0x14, 0x00,  //   Unit (Degrees)
+          0x75, 0x04,  //   Report Size (4)
+          0x95, 0x01,  //   Report Count (1)
+          0x81, 0x42,  //   Input (Data, Variable, Absolute, Null State)
+          0x75, 0x04,  //   Report Size (4)
+          0x95, 0x01,  //   Report Count (1)
+          0x15, 0x00,  //   Logical Minimum (0)
+          0x25, 0x00,  //   Logical Maximum (0)
+          0x35, 0x00,  //   Physical Minimum (0)
+          0x45, 0x00,  //   Physical Maximum (0)
+          0x65, 0x00,  //   Unit (None)
+          0x81, 0x03,  //   Input (Constant, Variable, Absolute)
+          0x05, 0x09,  //   Usage Page (Button)
+          0x19, 0x01,  //   Usage Minimum (1)
+          0x29, 0x0F,  //   Usage Maximum (15)
+          0x15, 0x00,  //   Logical Minimum (0)
+          0x25, 0x01,  //   Logical Maximum (1)
+          0x75, 0x01,  //   Report Size (1)
+          0x95, 0x0F,  //   Report Count (15)
+          0x81, 0x02,  //   Input (Data, Variable, Absolute)
+          0x15, 0x00,  //   Logical Minimum (0)
+          0x25, 0x00,  //   Logical Maximum (0)
+          0x75, 0x01,  //   Report Size (1)
+          0x95, 0x01,  //   Report Count (1)
+          0x81, 0x03,  //   Input (Constant, Variable, Absolute)
+          0x05, 0x0C,  //   Usage Page (Consumer)
+          0x0A, 0xB2, 0x00,  //   Usage (Record): the Share button
+          0x15, 0x00,  //   Logical Minimum (0)
+          0x25, 0x01,  //   Logical Maximum (1)
+          0x95, 0x01,  //   Report Count (1)
+          0x75, 0x01,  //   Report Size (1)
+          0x81, 0x02,  //   Input (Data, Variable, Absolute)
+          0x15, 0x00,  //   Logical Minimum (0)
+          0x25, 0x00,  //   Logical Maximum (0)
+          0x75, 0x07,  //   Report Size (7)
+          0x95, 0x01,  //   Report Count (1)
+          0x81, 0x03,  //   Input (Constant, Variable, Absolute)
+          0x05, 0x0F,  //   Usage Page (Physical Interface Device)
+          0x09, 0x21,  //   Usage (Set Effect Report)
+          0x85, 0x03,  //   Report ID (3)
+          0xA1, 0x02,  //   Collection (Logical)
+          0x09, 0x97,  //     Usage (DC Enable Actuators)
+          0x15, 0x00,  //     Logical Minimum (0)
+          0x25, 0x01,  //     Logical Maximum (1)
+          0x75, 0x04,  //     Report Size (4)
+          0x95, 0x01,  //     Report Count (1)
+          0x91, 0x02,  //     Output (Data, Variable, Absolute)
+          0x15, 0x00,  //     Logical Minimum (0)
+          0x25, 0x00,  //     Logical Maximum (0)
+          0x75, 0x04,  //     Report Size (4)
+          0x95, 0x01,  //     Report Count (1)
+          0x91, 0x03,  //     Output (Constant, Variable, Absolute)
+          0x09, 0x70,  //     Usage (Magnitude)
+          0x15, 0x00,  //     Logical Minimum (0)
+          0x25, 0x64,  //     Logical Maximum (100)
+          0x75, 0x08,  //     Report Size (8)
+          0x95, 0x04,  //     Report Count (4)
+          0x91, 0x02,  //     Output (Data, Variable, Absolute)
+          0x09, 0x50,  //     Usage (Duration)
+          0x66, 0x01, 0x10,  //     Unit (Seconds)
+          0x55, 0x0E,  //     Unit Exponent (-2)
+          0x15, 0x00,  //     Logical Minimum (0)
+          0x26, 0xFF, 0x00,  //     Logical Maximum (255)
+          0x75, 0x08,  //     Report Size (8)
+          0x95, 0x01,  //     Report Count (1)
+          0x91, 0x02,  //     Output (Data, Variable, Absolute)
+          0x09, 0xA7,  //     Usage (Start Delay)
+          0x15, 0x00,  //     Logical Minimum (0)
+          0x26, 0xFF, 0x00,  //     Logical Maximum (255)
+          0x75, 0x08,  //     Report Size (8)
+          0x95, 0x01,  //     Report Count (1)
+          0x91, 0x02,  //     Output (Data, Variable, Absolute)
+          0x65, 0x00,  //     Unit (None)
+          0x55, 0x00,  //     Unit Exponent (0)
+          0x09, 0x7C,  //     Usage (Loop Count)
+          0x15, 0x00,  //     Logical Minimum (0)
+          0x26, 0xFF, 0x00,  //     Logical Maximum (255)
+          0x75, 0x08,  //     Report Size (8)
+          0x95, 0x01,  //     Report Count (1)
+          0x91, 0x02,  //     Output (Data, Variable, Absolute)
+          0xC0,  //   End Collection
+          // GameLink's own reports, vendor-defined so XInput ignores them: the battery (a real pad reports it
+          // through the Bluetooth battery service instead) and the host's feature reports.
+          0x06, 0x00, 0xFF,  //   Usage Page (Vendor 0xFF00)
+          0x15, 0x00,  //   Logical Minimum (0)
+          0x26, 0xFF, 0x00,  //   Logical Maximum (255)
+          0x75, 0x08,  //   Report Size (8)
         };
-        // SDL does not parse the descriptor on Windows; the 0x01 report must be the longest input report, because
-        // reads always return that many bytes and SDL picks the report layout by size.
+        // clang-format on
         const auto vendor_report = [&d](std::uint8_t id, std::size_t count, std::uint8_t main_item) {
           d.insert(d.end(), {0x85, id, 0x09, id, 0x95, static_cast<std::uint8_t>(count), main_item, 0x02});
         };
-        vendor_report(report_state, state_size - 1, 0x81);
         vendor_report(report_battery, battery_size - 1, 0x81);
-        vendor_report(output_rumble, rumble_size - 1, 0x91);
         vendor_report(feature_host_state, feature_report_size - 1, 0xB1);
         vendor_report(feature_feedback, feature_report_size - 1, 0xB1);
         vendor_report(feature_unplug, feature_report_size - 1, 0xB1);

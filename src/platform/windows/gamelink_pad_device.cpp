@@ -100,6 +100,33 @@ namespace gamelink::pad::win {
       }
       return true;
     }
+
+    /**
+     * @brief Read a slot's node hardware IDs.
+     * @param slot The slot.
+     * @return The IDs as a REG_MULTI_SZ value, or nothing if the node or the property cannot be read.
+     */
+    std::optional<std::wstring> node_hardware_ids(unsigned slot) {
+      device_info_set_t set {SetupDiCreateDeviceInfoList(nullptr, nullptr)};
+      if (set.set == INVALID_HANDLE_VALUE) {
+        return std::nullopt;
+      }
+      SP_DEVINFO_DATA data {};
+      data.cbSize = sizeof(data);
+      if (!SetupDiOpenDeviceInfoW(set.set, instance_id(slot).c_str(), nullptr, 0, &data)) {
+        return std::nullopt;
+      }
+      std::vector<wchar_t> buffer(512, L'\0');
+      DWORD type = 0;
+      if (!SetupDiGetDeviceRegistryPropertyW(set.set, &data, SPDRP_HARDWAREID, &type, reinterpret_cast<BYTE *>(buffer.data()), static_cast<DWORD>((buffer.size() - 2) * sizeof(wchar_t)), nullptr) || type != REG_MULTI_SZ) {
+        return std::nullopt;
+      }
+      std::size_t end = 0;
+      while (end + 1 < buffer.size() && (buffer[end] != L'\0' || buffer[end + 1] != L'\0')) {
+        ++end;
+      }
+      return std::wstring(buffer.data(), end + 2);
+    }
   }  // namespace
 
   std::wstring instance_id(unsigned slot) {
@@ -113,6 +140,15 @@ namespace gamelink::pad::win {
     result.push_back(L'\0');
     result.push_back(L'\0');
     return result;
+  }
+
+  std::wstring hardware_ids(unsigned slot) {
+    if (kind_of_node(slot) != kind_e::xbox) {
+      return multi_sz(hardware_id);
+    }
+    std::wstring ids {xbox_hardware_id};
+    ids.push_back(L'\0');
+    return ids + multi_sz(hardware_id);
   }
 
   std::optional<unsigned> slot_from_instance_id(const std::wstring &id) {
@@ -150,8 +186,15 @@ namespace gamelink::pad::win {
   }
 
   DWORD create_node(unsigned slot) {
+    const auto hardware = hardware_ids(slot);
     if (query_node(slot) != node_state_e::missing) {
-      return ERROR_SUCCESS;
+      if (node_hardware_ids(slot) == hardware) {
+        return ERROR_SUCCESS;
+      }
+      // Hardware IDs only reach a node's HID collection when the node is enumerated, so start over.
+      if (const DWORD result = remove_node(slot); result != ERROR_SUCCESS) {
+        return result;
+      }
     }
     device_info_set_t set {SetupDiCreateDeviceInfoList(&hid_class_guid, nullptr)};
     if (set.set == INVALID_HANDLE_VALUE) {
@@ -163,7 +206,6 @@ namespace gamelink::pad::win {
     if (!SetupDiCreateDeviceInfoW(set.set, id.c_str(), &hid_class_guid, L"GameLink virtual pad", nullptr, 0, &data)) {
       return GetLastError();
     }
-    const auto hardware = multi_sz(hardware_id);
     const auto compatible = multi_sz(compatible_id);
     if (!SetupDiSetDeviceRegistryPropertyW(set.set, &data, SPDRP_HARDWAREID, reinterpret_cast<const BYTE *>(hardware.c_str()), static_cast<DWORD>(hardware.size() * sizeof(wchar_t))) || !SetupDiSetDeviceRegistryPropertyW(set.set, &data, SPDRP_COMPATIBLEIDS, reinterpret_cast<const BYTE *>(compatible.c_str()), static_cast<DWORD>(compatible.size() * sizeof(wchar_t)))) {
       return GetLastError();

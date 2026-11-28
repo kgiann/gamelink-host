@@ -209,6 +209,19 @@ TEST(GameLinkPad, DeviceNames) {
 }
 
 /**
+ * @brief Xbox nodes carry the ID their HID collection needs for xinputhid; the others only the driver's.
+ */
+TEST(GameLinkPad, HardwareIdsPerKind) {
+  const std::wstring root {L"ROOT\\GAMELINKPAD\0\0", 18};
+  EXPECT_EQ(pad::win::hardware_ids(0), root);
+  EXPECT_EQ(pad::win::hardware_ids(7), root);
+  const std::wstring xbox = std::wstring {L"GAMELINKPAD\\VID_045E&PID_0B13&IG_00"} + L'\0' + root;
+  for (unsigned slot = 8; slot < 12; ++slot) {
+    EXPECT_EQ(pad::win::hardware_ids(slot), xbox);
+  }
+}
+
+/**
  * @brief Without pad nodes the backend reports unavailable and refuses gamepads so others take them.
  */
 TEST(GameLinkPad, UnavailableWithoutDriver) {

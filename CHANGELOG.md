@@ -5,6 +5,16 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Steam opens the GameLink Xbox pad
+- A client controller reported as Xbox got a GameLink Xbox pad that Steam never opened: Steam's SDL leaves Xbox pads
+  on Windows to XInput, which only lists pads with Microsoft's xinputhid filter, and ours had none.
+- Xbox pad nodes now carry the hardware ID `GAMELINKPAD\VID_045E&PID_0B13&IG_00`, so Windows' own xinputhid binds to
+  the pad, and the pad presents the real controller's Bluetooth report descriptor (`src/gamelink/pad/xbox.cpp`,
+  `src/platform/windows/gamelink_pad_device.*`). Rerun `install-driver.ps1` to recreate the Xbox nodes. No battery
+  level in Steam for Xbox pads.
+- Unit tests on g1; checked with `gamelinkpadctl test 8` (XInput, Steam) and live: the Siri Remote as an Xbox pad
+  shows Xbox prompts in Big Picture. A DualSense test pad also opens in Steam as Bluetooth.
+
 ### More Info opens the game's page in Big Picture
 - The Top Shelf's More Info could only land on Big Picture's home: the host had no way to show one game.
 - New `/gamelink/steam/open?appid=` (permission `steam_library`, installed games only): stops a Big Picture restart
