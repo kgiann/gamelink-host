@@ -108,6 +108,18 @@ namespace audio {
   using audio_ctx_ref_t = safe::shared_t<audio_ctx_t>::ptr_t;
 
   /**
+   * @brief Make a stream's virtual sink the default audio device again if something else became the default.
+   *
+   * GameLink: the backend switches the default back when it changes during capture, but not while capture is being
+   * reopened, for example after the virtual sink briefly disappeared.
+   *
+   * @param control Platform audio control.
+   * @param sink Sink the stream captures from, as passed to `set_sink`.
+   * @return `true` if the default device was switched back.
+   */
+  bool reclaim_sink(platf::audio_control_t &control, const std::string &sink);
+
+  /**
    * @brief Capture, encode, and publish audio packets for a stream.
    *
    * @param mail Mailbox used to publish encoded audio packets.

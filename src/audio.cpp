@@ -152,6 +152,15 @@ namespace audio {
     }
   }
 
+  bool reclaim_sink(platf::audio_control_t &control, const std::string &sink) {
+    const auto current = control.sink_info();
+    if (!current || current->host.empty() || sink.ends_with(current->host)) {
+      return false;
+    }
+    BOOST_LOG(info) << "GameLink: the default audio device changed while audio capture was reopened; switching back to ["sv << sink << ']';
+    return control.set_sink(sink) == 0;
+  }
+
   /**
    * @brief Run the capture loop for this backend.
    */
@@ -194,7 +203,8 @@ namespace audio {
     }
 
     // Prefer the virtual sink if host playback is disabled or there's no other sink
-    if (ref->sink.null && (!config.flags[config_t::HOST_AUDIO] || sink->empty())) {
+    const bool virtual_sink = ref->sink.null && (!config.flags[config_t::HOST_AUDIO] || sink->empty());
+    if (virtual_sink) {
       auto &null = *ref->sink.null;
       switch (stream.channelCount) {
         case 2:
@@ -265,6 +275,10 @@ namespace audio {
               BOOST_LOG(warning) << "Couldn't re-initialize audio input"sv;
             }
           } while (!mic && !shutdown_event->view(5s));
+          // GameLink: a change of the default device while capture was closed has no callback to catch it.
+          if (mic && virtual_sink) {
+            reclaim_sink(*control, *sink);
+          }
           continue;
         default:
           return;

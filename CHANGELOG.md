@@ -5,6 +5,15 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Stream audio kept after a dropout
+- Mid-stream, the stream went silent: tests run on g1 briefly removed Steam Streaming Speakers, Windows made another
+  device the default, and the host reopened capture on the speakers without making them the default again (upstream
+  only catches a default change while capture is open).
+- After reopening capture on its virtual sink, the host switches the default back when it changed
+  (`audio::reclaim_sink` in `src/audio.cpp`). `g1-build.sh --tests` refuses to run `test_sunshine` while the host is
+  streaming (`--tests-while-streaming` overrides).
+- Unit tests for `reclaim_sink`.
+
 ### GameLink features on by default
 - A fresh install behaved like upstream until a list of GameLink options was added to `gamelink.conf`.
 - The stream shell options, the virtual display (Windows) and `gamepad_driver = gamelink` (Windows) are now on by

@@ -6,6 +6,11 @@
 // test includes
 #include "../tests_common.h"
 
+// standard includes
+#include <optional>
+#include <string>
+#include <vector>
+
 // local includes
 #include <src/audio.h>
 #include <src/rtsp.h>
@@ -16,6 +21,84 @@ namespace audio {
 }
 
 using namespace audio;
+
+namespace {
+  /**
+   * @brief Audio control that reports a fixed default device and records sink changes.
+   */
+  class fake_audio_control_t: public platf::audio_control_t {
+  public:
+    std::optional<platf::sink_t> info;  ///< What sink_info() reports.
+    std::vector<std::string> set_sinks;  ///< Sinks passed to set_sink().
+    int set_sink_result = 0;  ///< What set_sink() returns.
+
+    /**
+     * @brief Record a sink change.
+     *
+     * @param sink Requested sink.
+     * @return `set_sink_result`.
+     */
+    int set_sink(const std::string &sink) override {
+      set_sinks.push_back(sink);
+      return set_sink_result;
+    }
+
+    /**
+     * @brief No capture in this fake.
+     *
+     * @return `nullptr`.
+     */
+    std::unique_ptr<platf::mic_t> microphone(const std::uint8_t *, int, std::uint32_t, std::uint32_t, bool, bool) override {
+      return nullptr;
+    }
+
+    /**
+     * @brief Every sink is available.
+     *
+     * @return `true`.
+     */
+    bool is_sink_available(const std::string &) override {
+      return true;
+    }
+
+    /**
+     * @brief Report the configured default device.
+     *
+     * @return `info`.
+     */
+    std::optional<platf::sink_t> sink_info() override {
+      return info;
+    }
+  };
+
+  constexpr auto virtual_sink = "virtual-Surround 5.1{0.0.0.00000000}.{e68dae06-5b8a-43a4-b3e0-38156b0c2233}";  ///< A virtual sink as Windows names it.
+}  // namespace
+
+TEST(AudioReclaimSinkTest, KeepsTheVirtualSinkWhenItIsStillTheDefault) {
+  fake_audio_control_t control;
+  control.info = platf::sink_t {.host = "{0.0.0.00000000}.{e68dae06-5b8a-43a4-b3e0-38156b0c2233}"};
+  EXPECT_FALSE(reclaim_sink(control, virtual_sink));
+  EXPECT_TRUE(control.set_sinks.empty());
+}
+
+TEST(AudioReclaimSinkTest, SwitchesBackWhenAnotherDeviceBecameTheDefault) {
+  fake_audio_control_t control;
+  control.info = platf::sink_t {.host = "{0.0.0.00000000}.{cbc9931c-9493-443a-b37e-889fcda42c06}"};
+  EXPECT_TRUE(reclaim_sink(control, virtual_sink));
+  EXPECT_EQ(control.set_sinks, std::vector<std::string> {virtual_sink});
+
+  control.set_sink_result = -1;
+  EXPECT_FALSE(reclaim_sink(control, virtual_sink));
+  EXPECT_EQ(control.set_sinks.size(), 2U);
+}
+
+TEST(AudioReclaimSinkTest, DoesNothingWithoutADefaultDevice) {
+  fake_audio_control_t control;
+  EXPECT_FALSE(reclaim_sink(control, virtual_sink));
+  control.info = platf::sink_t {};
+  EXPECT_FALSE(reclaim_sink(control, virtual_sink));
+  EXPECT_TRUE(control.set_sinks.empty());
+}
 
 TEST(AudioLayoutTest, CustomMappingRemainsContiguousAndUsesAllEightChannels) {
   const stream_params_t params {8, 6, 2, {0, 1, 4, 5, 2, 3, 6, 7}};
