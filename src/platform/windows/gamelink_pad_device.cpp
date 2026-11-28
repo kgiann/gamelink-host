@@ -199,8 +199,13 @@ namespace gamelink::pad::win {
     if (result == CR_SUCCESS && !enabled) {
       result = CM_Disable_DevNode(node, CM_DISABLE_UI_NOT_OK | CM_DISABLE_PERSIST);
     } else if (result == CR_SUCCESS) {
-      // An unplugged pad is enabled but failed: restart it instead.
-      result = query_node(slot) == node_state_e::failed ? CM_Setup_DevNode(node, CM_SETUP_DEVNODE_READY) : CM_Enable_DevNode(node, 0);
+      // An unplugged pad's node is up but failed (code 43), and neither enabling it nor CM_Setup_DevNode brings the
+      // pad back. Turning it off and on does: with its pad gone, nothing holds it open to veto the disable.
+      if (query_node(slot) == node_state_e::failed && CM_Disable_DevNode(node, CM_DISABLE_UI_NOT_OK) != CR_SUCCESS) {
+        result = CM_Setup_DevNode(node, CM_SETUP_DEVNODE_READY);
+      } else {
+        result = CM_Enable_DevNode(node, 0);
+      }
     }
     return result == CR_SUCCESS ? ERROR_SUCCESS : CM_MapCrToWin32Err(result, ERROR_GEN_FAILURE);
   }

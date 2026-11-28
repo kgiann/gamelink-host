@@ -83,6 +83,7 @@ namespace gamelink::pad::win {
 
   /**
    * @brief Enable or disable a slot's node. Disabling persists across reboots.
+   * @details Enabling a node that is up but failed, as an unplugged pad leaves it, turns it off and on again.
    * @param slot The slot.
    * @param enabled `true` to enable.
    * @return ERROR_SUCCESS or a Win32 error.

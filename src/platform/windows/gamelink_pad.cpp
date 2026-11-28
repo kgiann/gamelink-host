@@ -154,6 +154,11 @@ namespace gamelink::pad {
     return available_;
   }
 
+  void backend_t::set_open_timeout(std::chrono::milliseconds timeout) {
+    std::lock_guard lock {mutex_};
+    open_timeout_ = timeout;
+  }
+
   int backend_t::alloc(const platf::gamepad_id_t &id, const platf::gamepad_arrival_t &metadata, platf::feedback_queue_t feedback_queue) {
     if (!available_) {
       return -1;
@@ -185,6 +190,8 @@ namespace gamelink::pad {
         s.state = resting_state(kind);
         s.last_feedback = feedback_t {};
         s.timeout_logged = false;
+        // A node still up from an earlier controller gets the full open timeout too.
+        s.enabled_at = std::chrono::steady_clock::now();
         ++s.generation;
         if (s.feedback_queue && kind != kind_e::xbox) {
           s.feedback_queue->raise(platf::gamepad_feedback_msg_t::make_motion_event_state(s.client_index, LI_MOTION_TYPE_ACCEL, motion_report_rate));
@@ -352,6 +359,7 @@ namespace gamelink::pad {
     struct work_t {
       action_e action = action_e::none;
       std::uint32_t generation = 0;
+      bool restart = false;
     };
 
     std::array<work_t, slot_count> work {};
@@ -361,15 +369,19 @@ namespace gamelink::pad {
       for (unsigned slot = 0; slot < slot_count; ++slot) {
         auto &s = slots_[slot];
         work[slot].generation = s.generation;
-        if (s.active && !s.enabled) {
-          work[slot].action = action_e::enable;
-        } else if (s.active && !s.open) {
-          if (now - s.enabled_at > open_timeout && !s.timeout_logged) {
-            BOOST_LOG(error) << "GameLink pad: slot "sv << slot << " did not appear within "sv << open_timeout.count() << " s"sv;
+        if (s.active && !s.open && s.enabled && !s.restart && now - s.enabled_at > open_timeout_) {
+          if (!s.timeout_logged) {
+            BOOST_LOG(error) << "GameLink pad: slot "sv << slot << " did not appear within "sv << open_timeout_.count() << " ms; restarting it"sv;
             s.timeout_logged = true;
           }
+          s.restart = true;
+        }
+        if (s.active && (!s.enabled || s.restart)) {
+          work[slot].action = action_e::enable;
+          work[slot].restart = s.enabled && s.restart;
+        } else if (s.active && !s.open) {
           work[slot].action = action_e::open;
-        } else if (!s.active && s.enabled && now >= s.disable_retry_at) {
+        } else if (!s.active && s.enabled && !s.restart && now >= s.disable_retry_at) {
           work[slot].action = action_e::disable;
         }
       }
@@ -381,6 +393,12 @@ namespace gamelink::pad {
     for (unsigned slot = 0; slot < slot_count; ++slot) {
       switch (work[slot].action) {
         case action_e::enable:
+          if (work[slot].restart) {
+            // Enabling a node that is already up does nothing, and Windows keeps an unplugged pad's node up with
+            // its pad gone. Turn it off first; the enable reports whether the restart worked.
+            BOOST_LOG(info) << "GameLink pad: restarting slot "sv << slot;
+            ops_->set_enabled(slot, false);
+          }
           done[slot] = ops_->set_enabled(slot, true);
           break;
         case action_e::open:
@@ -405,6 +423,7 @@ namespace gamelink::pad {
         case action_e::enable:
           if (done[slot]) {
             s.enabled = true;
+            s.restart = false;
             s.enabled_at = std::chrono::steady_clock::now();
           }
           break;
@@ -422,10 +441,15 @@ namespace gamelink::pad {
           send_locked(slot);
           break;
         case action_e::disable:
-          if (done[slot] || unplugged[slot]) {
-            // Either way the pad is gone; an unplugged node that could not be disabled is restarted on its next enable.
+          if (done[slot]) {
             s.enabled = false;
-            BOOST_LOG(info) << "GameLink pad: slot "sv << slot << (done[slot] ? " disabled"sv : " unplugged"sv);
+            s.restart = false;
+            BOOST_LOG(info) << "GameLink pad: slot "sv << slot << " disabled"sv;
+          } else if (unplugged[slot]) {
+            // The pad is gone from Steam, but its node stays up: the next controller restarts it rather than
+            // enabling it, which would do nothing. No retry here, so Steam is not made to drop the pad again.
+            s.restart = true;
+            BOOST_LOG(info) << "GameLink pad: slot "sv << slot << " unplugged"sv;
           } else {
             s.disable_retry_at = std::chrono::steady_clock::now() + disable_retry_interval;
             BOOST_LOG(warning) << "GameLink pad: slot "sv << slot << " is still present; retrying in "sv << disable_retry_interval.count() << " s"sv;

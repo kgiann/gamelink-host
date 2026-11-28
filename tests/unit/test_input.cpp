@@ -509,6 +509,69 @@ TEST_F(InputGamepadSessionTest, ReusesGamepadsAcrossPauseAndDestroysThemOnTermin
   EXPECT_NE(replacement, resumed);
 }
 
+TEST_F(InputGamepadSessionTest, KeepsAReconnectedClientsGamepadsWhenItsStaleStreamStops) {
+  const std::string session_id = "killed-and-relaunched-client";
+  auto stale = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);
+  const platf::gamepad_arrival_t metadata {LI_CTYPE_XBOX, 0, 0};
+  const auto id = input::testing::alloc_gamepad(stale, 0, metadata);
+  ASSERT_GE(id, 0);
+  const auto device_count = runtime().active_device_count();
+
+  // The app is killed mid-stream and relaunched before the host notices: two streams of one client.
+  auto live = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);
+  ASSERT_EQ(live, stale);
+  EXPECT_EQ(input::testing::alloc_gamepad(live, 0, metadata), id);
+
+  // The stale stream times out. Its teardown must not take the live stream's controller.
+  EXPECT_FALSE(input::detach(stale, session_id, true));
+  EXPECT_EQ(input::testing::gamepad_id(live, 0), id);
+  EXPECT_EQ(runtime().active_device_count(), device_count);
+  EXPECT_EQ(input::alloc(std::make_shared<safe::mail_raw_t>(), session_id), live);
+  EXPECT_FALSE(input::detach(live, session_id, true));
+
+  // The live stream stops: now the client's pads leave with it.
+  EXPECT_TRUE(input::detach(live, session_id, true));
+  EXPECT_EQ(input::testing::gamepad_id(live, 0), -1);
+  EXPECT_EQ(runtime().active_device_count(), device_count - 1);
+  EXPECT_NE(input::alloc(std::make_shared<safe::mail_raw_t>(), session_id), live);
+}
+
+TEST_F(InputGamepadSessionTest, DetachRetainsGamepadsForResumeUnlessTerminating) {
+  const std::string session_id = "paused-client";
+  auto stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);
+  const auto id = input::testing::alloc_gamepad(stream_input, 0, {LI_CTYPE_XBOX, 0, 0});
+  ASSERT_GE(id, 0);
+
+  EXPECT_TRUE(input::detach(stream_input, session_id, false));
+  EXPECT_EQ(input::testing::gamepad_id(stream_input, 0), id);
+  auto resumed = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);
+  EXPECT_EQ(resumed, stream_input);
+  EXPECT_EQ(input::testing::gamepad_id(resumed, 0), id);
+
+  // A second detach of a stream already counted out changes nothing more than the first.
+  EXPECT_TRUE(input::detach(resumed, session_id, false));
+  EXPECT_TRUE(input::detach(resumed, session_id, false));
+  EXPECT_EQ(input::testing::gamepad_id(resumed, 0), id);
+}
+
+TEST_F(InputGamepadSessionTest, DetachLeavesAReplacementStateAlone) {
+  const std::string session_id = "terminated-client";
+  auto old_input = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);
+  input::terminate_gamepads(session_id);
+  auto replacement = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);
+  ASSERT_NE(replacement, old_input);
+  const auto id = input::testing::alloc_gamepad(replacement, 0, {LI_CTYPE_XBOX, 0, 0});
+  ASSERT_GE(id, 0);
+
+  // The old stream stops after its client's state was replaced: only its own state goes.
+  EXPECT_TRUE(input::detach(old_input, session_id, true));
+  EXPECT_EQ(input::testing::gamepad_id(replacement, 0), id);
+  EXPECT_EQ(input::alloc(std::make_shared<safe::mail_raw_t>(), session_id), replacement);
+
+  std::shared_ptr<input::input_t> missing;
+  EXPECT_FALSE(input::detach(missing, session_id, true));
+}
+
 TEST_F(InputGamepadSessionTest, ReplaysMotionAndRumbleAfterResumedControllerArrival) {
   config::input.gamepad = "ds5";
   const std::string session_id = "late-controller-arrival";

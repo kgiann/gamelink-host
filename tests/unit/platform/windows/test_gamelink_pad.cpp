@@ -78,6 +78,10 @@ namespace {
       if (!enabled && world_->veto_disable[slot]) {
         return false;
       }
+      if (enabled && world_->enabled[slot]) {
+        // As on Windows: enabling a node that is already up does nothing, so an unplugged pad stays gone.
+        return true;
+      }
       world_->enabled[slot] = enabled;
       world_->unplugged[slot] = false;
       return true;
@@ -404,7 +408,7 @@ TEST(GameLinkPad, FreeReleasesSlot) {
 }
 
 /**
- * @brief While Steam vetoes the disable, the freed pad is unplugged, never retried, and comes back on the next alloc.
+ * @brief While Steam vetoes the disable, the freed pad is unplugged, never retried, and restarted on the next alloc.
  */
 TEST(GameLinkPad, FreeUnplugsWhenDisableIsVetoed) {
   fixture_t f;
@@ -424,12 +428,85 @@ TEST(GameLinkPad, FreeUnplugsWhenDisableIsVetoed) {
   // Every vetoed attempt made Steam drop and re-add the pad, so it must not repeat.
   EXPECT_EQ(f.world->disable_calls[0], 1);
 
+  // The client reconnects: the node is still up with its pad gone, so it has to be turned off before it is enabled.
+  f.world->veto_disable[0] = false;
   ASSERT_EQ(f.alloc(1), 0);
   EXPECT_EQ(f.backend->slot_of(1), 0u);
   f.backend->poll_once();
-  EXPECT_EQ(f.world->enable_calls[0], 2);  // Restarts the unplugged node.
+  EXPECT_EQ(f.world->disable_calls[0], 2);
+  EXPECT_EQ(f.world->enable_calls[0], 2);
+  EXPECT_FALSE(f.world->unplugged[0]);
   f.backend->poll_once();
   EXPECT_TRUE(f.world->open[0]);
+  EXPECT_FALSE(f.world->sent[0].empty());
+}
+
+/**
+ * @brief A pad that does not appear within the open timeout gets its node restarted, once per timeout.
+ */
+TEST(GameLinkPad, RestartsPadThatDoesNotAppear) {
+  fixture_t f;
+  f.start();
+  f.backend->set_open_timeout(20ms);
+  ASSERT_EQ(f.alloc(0), 0);
+  f.backend->poll_once();
+  ASSERT_TRUE(f.world->enabled[0]);
+  // The pad went missing behind the backend's back, as when Windows dropped it.
+  f.world->unplugged[0] = true;
+  f.backend->poll_once();
+  EXPECT_FALSE(f.world->open[0]);
+  EXPECT_EQ(f.world->disable_calls[0], 0);  // Still inside the timeout.
+
+  std::this_thread::sleep_for(30ms);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->disable_calls[0], 1);
+  EXPECT_EQ(f.world->enable_calls[0], 2);
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->open[0]);
+}
+
+/**
+ * @brief A restart whose disable is vetoed keeps the node up, and is tried again after the next timeout.
+ */
+TEST(GameLinkPad, RetriesRestartAfterAVetoedDisable) {
+  fixture_t f;
+  f.start();
+  f.backend->set_open_timeout(20ms);
+  ASSERT_EQ(f.alloc(0), 0);
+  f.backend->poll_once();
+  f.world->unplugged[0] = true;
+  f.world->veto_disable[0] = true;
+  std::this_thread::sleep_for(30ms);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->disable_calls[0], 1);
+  EXPECT_TRUE(f.world->unplugged[0]);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->disable_calls[0], 1);  // Waits for the next timeout.
+
+  f.world->veto_disable[0] = false;
+  std::this_thread::sleep_for(30ms);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->disable_calls[0], 2);
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->open[0]);
+}
+
+/**
+ * @brief A freed, unplugged pad whose node stays up is turned off at shutdown.
+ */
+TEST(GameLinkPad, DestructorDisablesUnpluggedPad) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(0), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  f.world->veto_disable[0] = true;
+  f.backend->free(0);
+  f.backend->poll_once();
+  ASSERT_TRUE(f.world->unplugged[0]);
+  f.world->veto_disable[0] = false;
+  f.backend.reset();
+  EXPECT_FALSE(f.world->enabled[0]);
 }
 
 /**

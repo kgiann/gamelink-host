@@ -2316,11 +2316,9 @@ namespace stream {
       session.controlEnd.view();
       // Reset input on session stop to avoid stuck repeated keys
       BOOST_LOG(debug) << "Resetting Input..."sv;
-      input::reset(session.input);
-      // GameLink: a client's pads leave with it, so Steam does not keep listing controllers nobody holds.
-      if (config::input.gamepad_driver == config::GAMEPAD_DRIVER_GAMELINK) {
-        input::terminate_gamepads(session.input_session_id);
-      }
+      // GameLink: a client's pads leave with it, so Steam does not keep listing controllers nobody holds. A stale
+      // stream of a client that already reconnected leaves the new stream's pads and input alone.
+      input::detach(session.input, session.input_session_id, config::input.gamepad_driver == config::GAMEPAD_DRIVER_GAMELINK);
 
       gamelink::actions::stream_client_stopped(session.client_cert);
 
@@ -2356,6 +2354,8 @@ namespace stream {
 
       session.broadcast_ref = broadcast.ref();
       if (!session.broadcast_ref) {
+        // This stream never ran: do not count it as one of the client's live streams.
+        input::detach(session.input, session.input_session_id, false);
         return -1;
       }
 

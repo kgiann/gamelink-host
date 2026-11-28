@@ -122,7 +122,7 @@ namespace gamelink::pad {
   public:
     static constexpr unsigned slot_count = node_count;  ///< Pad slots, one per device node; `kind_of_node` gives each slot's kind.
     static constexpr std::chrono::milliseconds poll_interval {4};  ///< Worker cadence: opening pads and polling rumble.
-    static constexpr std::chrono::seconds open_timeout {5};  ///< How long a pad may take to appear after enabling.
+    static constexpr std::chrono::seconds open_timeout {5};  ///< How long a pad may take to appear before its node is restarted.
     static constexpr std::chrono::seconds disable_retry_interval {30};  ///< Wait before retrying a pad that could not be turned off.
 
     /**
@@ -141,6 +141,13 @@ namespace gamelink::pad {
      * @return `true` when pads can be allocated.
      */
     bool available() const;
+
+    /**
+     * @brief Change how long a pad may take to appear before its node is restarted.
+     * @details Tests shorten it; the host keeps `open_timeout`.
+     * @param timeout The new timeout.
+     */
+    void set_open_timeout(std::chrono::milliseconds timeout);
 
     /**
      * @brief Take a slot for a client controller.
@@ -236,7 +243,8 @@ namespace gamelink::pad {
       host_state_t state;  ///< Latest state from the client.
       bool enabled = false;  ///< Node enabled by us.
       bool open = false;  ///< HID collection open.
-      std::chrono::steady_clock::time_point enabled_at;  ///< When the node was enabled.
+      bool restart = false;  ///< Node enabled but its pad is gone (unplugged, or it never appeared): turn it off and on before opening.
+      std::chrono::steady_clock::time_point enabled_at;  ///< When the node was enabled or the slot taken; the open timeout runs from here.
       bool timeout_logged = false;  ///< Open timeout already logged.
       feedback_t last_feedback;  ///< Last feedback forwarded.
       std::uint32_t generation = 0;  ///< Bumped on every alloc and free, to spot stale worker results.
@@ -259,6 +267,7 @@ namespace gamelink::pad {
     std::atomic<bool> swap_face_buttons_ {false};  ///< Swap A/B and X/Y on Switch Pro pads before sending state.
     std::string gamepad_profile_ {"auto"};  ///< The `gamepad` setting; guarded by `mutex_`.
     mutable std::mutex mutex_;
+    std::chrono::milliseconds open_timeout_ {open_timeout};  ///< How long a pad may take to appear; guarded by `mutex_`.
     std::array<slot_t, slot_count> slots_ {};
     std::atomic<bool> stop_ {false};
     std::condition_variable wake_;

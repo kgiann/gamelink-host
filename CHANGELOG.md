@@ -5,6 +5,16 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### GameLink pad back after a client reconnects
+- After a disconnect where Steam vetoed the pad's disable, the next stream's pad never appeared ("did not appear
+  within 5 s"): the unplugged node stays up with its pad gone, and enabling it again does nothing. And when a killed
+  client relaunched before its old stream timed out, the old stream's teardown destroyed the pads the new stream
+  shared with it, so all its controller input was dropped ("ControllerNumber not allocated").
+- The pad backend now turns an unplugged node off and on before reuse, and restarts any pad that does not appear in
+  time (`src/platform/windows/gamelink_pad*.cpp`). `input::detach` counts each client's live streams and leaves the
+  client's pads alone until its last stream stops (`src/input.cpp`, `src/stream.cpp`).
+- Unit tests for both, built and run on g1.
+
 ### Web UI made GameLink's own, with no update checks and the changelog on Home
 - The web UI was Sunshine's with the name swapped: yellow theme and logo, LizardByte, Discord and donation links,
   GameLink options only in `gamelink.conf`, and it asked GitHub for Sunshine releases on Home and Applications and for

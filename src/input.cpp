@@ -337,6 +337,8 @@ namespace input {
 
     int32_t accumulated_vscroll_delta {};  ///< Accumulated vscroll delta.
     int32_t accumulated_hscroll_delta {};  ///< Accumulated hscroll delta.
+
+    int streams {};  ///< Streams of the client that use this state; guarded by the retained input state's mutex.
   };
 
   /**
@@ -2413,6 +2415,41 @@ namespace input {
     task_pool.push(reset_input_state, input);
   }
 
+  bool detach(std::shared_ptr<input_t> &input, const std::string_view session_id, const bool terminate) {
+    if (!input) {
+      return false;
+    }
+
+    std::shared_ptr<input_t> terminated;
+    {
+      auto &state = retained_input_state();
+      std::lock_guard lock {state.mutex};
+      if (input->streams > 0) {
+        --input->streams;
+      }
+      if (input->streams > 0) {
+        // A client that reconnects before its old stream times out shares this state with the new stream:
+        // the old stream's teardown must leave the new stream's controllers and pressed input alone.
+        return false;
+      }
+      if (terminate) {
+        const auto iter = state.inputs.find(session_id);
+        if (iter != state.inputs.end() && iter->second == input) {
+          terminated = std::move(iter->second);
+          state.inputs.erase(iter);
+        }
+      }
+    }
+
+    reset(input);
+    if (terminated) {
+      dispatch_input_task([terminated = std::move(terminated)]() {
+        destroy_gamepads(terminated);
+      });
+    }
+    return true;
+  }
+
   void terminate_gamepads() {
     retained_input_map_t inputs;
     {
@@ -2520,6 +2557,7 @@ namespace input {
         );
         state.inputs.try_emplace(std::move(session_id), input);
       }
+      ++input->streams;
     }
 
     if (resumed) {

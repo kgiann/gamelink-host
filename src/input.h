@@ -34,6 +34,20 @@ namespace input {
   void reset(std::shared_ptr<input_t> &input);
 
   /**
+   * @brief Detach a stopped stream from its client's input state.
+   *
+   * Resets pressed input and, when @p terminate is set, destroys the client's virtual gamepads, but only once no
+   * other stream of the same client still uses them. A client that reconnects before its old stream times out
+   * shares the input state with the new stream, so the old stream's teardown leaves it alone.
+   *
+   * @param input Input state returned by alloc() for the stopped stream.
+   * @param session_id Stable paired-client identity passed to alloc().
+   * @param terminate Destroy the client's virtual gamepads instead of retaining them for a resume.
+   * @return True when this was the client's last stream and the state was reset.
+   */
+  bool detach(std::shared_ptr<input_t> &input, std::string_view session_id, bool terminate);
+
+  /**
    * @brief Destroy every retained virtual gamepad session.
    *
    * Retained gamepads survive a paused transport connection so they can be reused on resume. Call this when the
