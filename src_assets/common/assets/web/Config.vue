@@ -83,6 +83,13 @@
             <b>{{ $t('_common.success') }}</b> {{ $t('config.restart_note') }}
           </div>
 
+      <!-- GameLink Tab -->
+      <game-link
+        v-if="currentTab === 'gamelink'"
+        :config="config"
+        :platform="platform">
+      </game-link>
+
       <!-- General Tab -->
       <general
         v-if="currentTab === 'general'"
@@ -143,6 +150,8 @@
   import Navbar from './Navbar.vue'
   import { apiFetch } from './fetch_utils'
   import configTabs from './configs/config_tabs.json'
+  import { applyGamelinkPlatformDefaults } from './gamelink_features'
+  import GameLink from './configs/tabs/GameLink.vue'
   import General from './configs/tabs/General.vue'
   import Inputs from './configs/tabs/Inputs.vue'
   import Network from './configs/tabs/Network.vue'
@@ -156,6 +165,7 @@
     FileCog,
     Gamepad2,
     Gpu,
+    MonitorPlay,
     Network as NetworkIcon,
     Save,
     Search,
@@ -194,6 +204,7 @@
   export default {
     components: {
       Navbar,
+      GameLink,
       General,
       Inputs,
       Network,
@@ -208,6 +219,7 @@
       FileCog,
       Gamepad2,
       Gpu,
+      MonitorPlay,
       NetworkIcon,
       Save,
       Search,
@@ -221,7 +233,7 @@
         saved: false,
         restarted: false,
         config: null,
-        currentTab: "general",
+        currentTab: "gamelink",
         searchQuery: "",
         hashChangeHandler: null,
         // Keep a private copy because platform filtering replaces this array at runtime.
@@ -287,6 +299,9 @@
             });
           }
 
+          // GameLink: the GameLink tab's defaults depend on the platform, like the host's.
+          applyGamelinkPlatformDefaults(this.tabs, this.platform);
+
           // remove values we don't want in the config file
           delete this.config.platform;
           delete this.config.status;
@@ -314,6 +329,7 @@
     methods: {
       getTabIcon(tabId) {
         const iconMap = {
+          'gamelink': 'MonitorPlay',
           'general': 'Settings',
           'input': 'Gamepad2',
           'av': 'Volume2',

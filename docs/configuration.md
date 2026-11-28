@@ -49,6 +49,247 @@ also checks `/dev/input/uinput`). The Web UI shows setup steps if that access is
 whether its account can list and create files in the `config` directory beside the executable. Windows provides no
 consent prompt for directory ACLs, so the Web UI shows setup steps for correcting access.
 
+## GameLink
+
+GameLink's own options, on the Web UI's GameLink tab. They take effect when the first client connects and are undone
+when the last one disconnects. `gamelink/README.md` describes how each one works.
+
+### gamelink_hide_cursor
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Keep the cursor out of the stream. On Windows the system cursors are also replaced with blank ones while
+            streaming.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            gamelink_hide_cursor = disabled
+            @endcode</td>
+    </tr>
+</table>
+
+### gamelink_hide_taskbar
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Windows only: hide the taskbar on every display and keep it hidden while streaming.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            gamelink_hide_taskbar = disabled
+            @endcode</td>
+    </tr>
+</table>
+
+### gamelink_focus_steam
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Windows only: when a stream starts and no game is running, close Start and flyouts, park the cursor and
+            reopen Steam Big Picture on the streamed display.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            gamelink_focus_steam = disabled
+            @endcode</td>
+    </tr>
+</table>
+
+### gamelink_keep_focus
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Windows only: when the desktop, the taskbar or Explorer has been in front for 5 seconds, bring back the last
+            game or Big Picture.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            gamelink_keep_focus = disabled
+            @endcode</td>
+    </tr>
+</table>
+
+### gamelink_sleep_on_disconnect
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Windows only: sleep the host after the last client disconnects, unless one reconnects first.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            gamelink_sleep_on_disconnect = disabled
+            @endcode</td>
+    </tr>
+</table>
+
+### gamelink_sleep_delay
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Seconds (0 to 3600) to wait after the last disconnect before sleeping.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            30
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            gamelink_sleep_delay = 30
+            @endcode</td>
+    </tr>
+</table>
+
+### gamelink_pad_swap_face_buttons
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Windows only: map the face buttons of GameLink Switch Pro pads by label instead of position. Pads are
+            turned on with `gamepad_driver = gamelink`.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            disabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            gamelink_pad_swap_face_buttons = enabled
+            @endcode</td>
+    </tr>
+</table>
+
+### gamelink_virtual_display
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Windows only: create a virtual display at the mode the client asks for, stream it, and remove it after the
+            last client disconnects. Needs the GameLink display driver.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled (Windows), disabled elsewhere
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            gamelink_virtual_display = disabled
+            @endcode</td>
+    </tr>
+</table>
+
+### gamelink_actions
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Windows only: let paired clients sleep the host, cancel a pending sleep, force-quit the game, bring Big Picture
+            back or close the window in front, as allowed per client in `gamelink_permissions.json`.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            disabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            gamelink_actions = enabled
+            @endcode</td>
+    </tr>
+</table>
+
+### gamelink_quit_timeout
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Seconds (1 to 300) a force-quit waits for the game to close before killing it.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            10
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            gamelink_quit_timeout = 10
+            @endcode</td>
+    </tr>
+</table>
+
 ## General
 
 ### locale
@@ -250,29 +491,6 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
         <td>Example</td>
         <td colspan="2">@code{}
             global_prep_cmd = [{"do":"nircmd.exe setdisplay 1280 720 32 144","elevated":true,"undo":"nircmd.exe setdisplay 2560 1440 32 144"}]
-            @endcode</td>
-    </tr>
-</table>
-
-### notify_pre_releases
-
-<table>
-    <tr>
-        <td>Description</td>
-        <td colspan="2">
-            Whether to be notified of new pre-release versions of Sunshine.
-        </td>
-    </tr>
-    <tr>
-        <td>Default</td>
-        <td colspan="2">@code{}
-            disabled
-            @endcode</td>
-    </tr>
-    <tr>
-        <td>Example</td>
-        <td colspan="2">@code{}
-            notify_pre_releases = disabled
             @endcode</td>
     </tr>
 </table>

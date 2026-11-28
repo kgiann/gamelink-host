@@ -31,6 +31,7 @@ protected:
     BaseTest::SetUp();
     // Define the expected mapping between documentation sections and UI tabs
     expectedDocToTabMapping = {
+      {"GameLink", "gamelink"},
       {"General", "general"},
       {"Input", "input"},
       {"Audio/Video", "av"},

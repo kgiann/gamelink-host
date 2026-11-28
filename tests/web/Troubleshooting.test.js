@@ -52,10 +52,7 @@ async function mountTroubleshooting(platform, gamepadDriver, licenseStatus = {},
     if (url === './api/clients/list') {
       return { json: async () => ({ status: true, named_certs: [] }) }
     }
-    return {
-      ok: true,
-      json: async () => ({ tag_name: 'v2026.914.1218.10', html_url: 'https://example.com/release' }),
-    }
+    throw new Error(`Unexpected fetch: ${url}`)
   }))
 
   const wrapper = mount(Troubleshooting, {
@@ -81,7 +78,7 @@ describe('virtual input troubleshooting', () => {
   ])('renders Linux permissions and device management with %s translation messages', async (_description, malformed) => {
     const catalog = structuredClone(en)
     catalog._common.loading = malformed ? 'Loadingchar@@0' : 'Translated loading'
-    catalog.troubleshooting.driver_release_checking = malformed ? 'Checkingchar@@0' : 'Translated checking'
+    catalog.troubleshooting.driver_refresh = malformed ? 'Refreshchar@@0' : 'Translated refresh'
     catalog.troubleshooting.permissions_name = malformed ? 'Permissionchar@@0' : 'Translated permission'
     catalog.apps.delete_confirm = 'Delete translated {name}?'
     catalog.troubleshooting.troubleshooting = 'Translated troubleshooting'
@@ -99,8 +96,8 @@ describe('virtual input troubleshooting', () => {
 
     try {
       expect(i18n.global.t('_common.loading')).toBe(malformed ? en._common.loading : catalog._common.loading)
-      expect(i18n.global.t('troubleshooting.driver_release_checking')).toBe(
-        malformed ? en.troubleshooting.driver_release_checking : catalog.troubleshooting.driver_release_checking
+      expect(i18n.global.t('troubleshooting.driver_refresh')).toBe(
+        malformed ? en.troubleshooting.driver_refresh : catalog.troubleshooting.driver_refresh
       )
       expect(i18n.global.t('apps.delete_confirm', { name: 'Moonlight' })).toBe(
         catalog.apps.delete_confirm.replace('{name}', 'Moonlight')
@@ -244,6 +241,20 @@ describe('virtual input troubleshooting', () => {
     expect(status.attributes('role')).toBeUndefined()
     expect(status.attributes('tabindex')).toBeUndefined()
     expect(fetch).toHaveBeenCalledWith('/api/virtual-input/status')
+    wrapper.unmount()
+  })
+
+  it('lists installed driver versions without looking up the latest release', async () => {
+    const wrapper = await mountTroubleshooting('windows', 'all')
+
+    const headers = wrapper.findAll('.driver-table-shell thead th').map(th => th.text())
+    expect(headers).not.toContain('troubleshooting.driver_latest_version')
+    expect(wrapper.get('.driver-download-button').attributes('href')).toBe('https://github.com/LizardByte/libvirtualhid/releases')
+    await wrapper.get('.driver-refresh-button').trigger('click')
+    await flushPromises()
+    for (const [url] of fetch.mock.calls) {
+      expect(url).not.toMatch(/^https?:/)
+    }
     wrapper.unmount()
   })
 

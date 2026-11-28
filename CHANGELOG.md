@@ -5,6 +5,17 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Web UI made GameLink's own, with no update checks and the changelog on Home
+- The web UI was Sunshine's with the name swapped: yellow theme and logo, LizardByte, Discord and donation links,
+  GameLink options only in `gamelink.conf`, and it asked GitHub for Sunshine releases on Home and Applications and for
+  Virtual HID Broker releases on Troubleshooting.
+- Now: GameLink icon, wordmark and blues (`gamelink.css`); Home shows the running build's commit, the enabled GameLink
+  features and this changelog, bundled at build time (`gamelink_changelog.js`); a GameLink configuration tab for the
+  stream shell, sleep, pad, virtual display and host actions options; every GitHub release lookup, the `notify_pre_releases` option,
+  upstream support links and the tray's Donate menu removed; Featured Apps moved off the navbar.
+- Checked with new vitest tests (100 % coverage of the new files), the updated tray and config consistency tests on
+  g1, and by looking at the deployed pages on g1.
+
 ### Stream audio kept after a dropout
 - Mid-stream, the stream went silent: tests run on g1 briefly removed Steam Streaming Speakers, Windows made another
   device the default, and the host reopened capture on the speakers without making them the default again (upstream

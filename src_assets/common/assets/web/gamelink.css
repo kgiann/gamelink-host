@@ -1,0 +1,135 @@
+/**
+ * @brief GameLink colours for the Light, Dark and Auto themes.
+ *
+ * Loaded after sunshine.css so these tokens win over upstream's yellow palette. The blues come from the
+ * GameLink client's app icon (#3a6bc2 to #1b377a). Other themes keep their own palette.
+ */
+
+[data-theme="light"],
+[data-theme="dark"] {
+    --navbar-bg: linear-gradient(135deg, #3a6bc2 0%, #1b377a 100%);
+    --navbar-text: #ffffff;
+    --navbar-text-muted: #c9d8f6;
+}
+
+[data-theme="light"] {
+    --color-primary: #2f5fb3;
+    --color-primary-hover: #234a8f;
+    --color-primary-light: #dce7fa;
+    --color-accent: #3a6bc2;
+    --color-accent-hover: #2f5fb3;
+    --color-accent-light: #e6eefb;
+
+    --color-bg-base: #f4f7fd;
+    --color-bg-subtle: #eaf0fa;
+    --color-bg-muted: #dde6f5;
+    --color-surface: #ffffff;
+    --color-surface-raised: #ffffff;
+
+    --color-border: #d3ddef;
+    --color-border-strong: #9fb1d3;
+
+    --color-text-base: #14213d;
+    --color-text-muted: #52648a;
+    --color-text-subtle: #8a9bbd;
+}
+
+[data-theme="dark"] {
+    --color-primary: #5b8ce0;
+    --color-primary-hover: #7aa3ea;
+    --color-primary-light: #16274a;
+    --color-accent: #7aa3ea;
+    --color-accent-hover: #9cbcf1;
+    --color-accent-light: #16274a;
+
+    --color-bg-base: #10192b;
+    --color-bg-subtle: #152036;
+    --color-bg-muted: #1d2b47;
+    --color-surface: #17233b;
+    --color-surface-raised: #1d2b47;
+
+    --color-border: #2a3b5e;
+    --color-border-strong: #44598a;
+
+    --color-text-base: #e8eefb;
+    --color-text-muted: #9fb1d3;
+    --color-text-subtle: #6b7fa8;
+}
+
+/** @brief App icon and wordmark in the navbar. */
+.gamelink-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    color: var(--navbar-text);
+    font-weight: 700;
+    font-size: 1.25rem;
+    letter-spacing: 0.01em;
+    text-decoration: none;
+}
+
+.gamelink-brand img {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+}
+
+/** @brief Small pill listing an enabled GameLink feature. */
+.gamelink-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.15rem 0.65rem;
+    border-radius: 1rem;
+    font-size: 0.8rem;
+    background: var(--color-primary-light);
+    color: var(--color-text-base);
+}
+
+.gamelink-chip.is-off {
+    opacity: 0.55;
+    text-decoration: line-through;
+}
+
+/** @brief Changelog entries on the home tab. */
+.gamelink-changelog {
+    max-height: 26rem;
+    overflow-y: auto;
+}
+
+.gamelink-changelog h3 {
+    font-size: 1rem;
+    font-weight: 600;
+    margin: 1rem 0 0.35rem;
+}
+
+.gamelink-changelog h3:first-child {
+    margin-top: 0;
+}
+
+.gamelink-changelog ul {
+    margin-bottom: 0.25rem;
+    padding-left: 1.2rem;
+}
+
+.gamelink-changelog li {
+    color: var(--color-text-muted);
+    font-size: 0.9rem;
+}
+
+.gamelink-changelog code {
+    font-size: 0.85em;
+}
+
+.gamelink-changelog-group {
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-text-subtle);
+    margin: 1.25rem 0 0.25rem;
+}
+
+.gamelink-changelog-group:first-child {
+    margin-top: 0;
+}

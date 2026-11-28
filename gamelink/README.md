@@ -60,7 +60,7 @@ entry only for important changes (what was wrong or missing, what changed, how i
 
 GameLink adds these `gamelink.conf` options (code in `src/gamelink/stream_shell.*` and
 `src/platform/windows/gamelink_shell.*`). They are all on by default; set one to `disabled` to get upstream's
-behaviour back. They are not in the web UI, but the web UI keeps them when it saves the config. They take effect when
+behaviour back. They are on the web UI's GameLink configuration tab (see [Web UI](#web-ui)). They take effect when
 the first client connects and are undone when the last one disconnects.
 
 | Option                         | Default    | Effect                                                                                     |
@@ -213,19 +213,20 @@ DualSense and Xbox nodes.
 `45e/b13` for an Xbox pad). The leading `0500` is SDL's Bluetooth bus; a wired pad shows `0300`.
 
 Then restart the service. `gamepad_driver = gamelink` is the default on Windows, shown as "GameLink Pads" in the web
-UI's driver list; set `all` to go back to upstream's libvirtualhid-then-ViGEm order.
+UI's driver list and as "Use GameLink pads" on its GameLink tab; set `all` to go back to upstream's
+libvirtualhid-then-ViGEm order.
 
 Buttons map by position: the client's bottom face button is where Nintendo prints B. To map by label instead on Switch
 Pro pads, so the bottom button is the Switch A button (and the left one Y), add `gamelink_pad_swap_face_buttons =
-enabled`, also conf-only. DualSense and Xbox pads always map by position, which matches their labels. Steam's own "Use Nintendo Button Layout" setting changes what Steam does with the buttons, on top of this.
+enabled` (also on the GameLink tab). DualSense and Xbox pads always map by position, which matches their labels. Steam's own "Use Nintendo Button Layout" setting changes what Steam does with the buttons, on top of this.
 
 ## GameLink virtual display
 
 `gamelink_virtual_display = enabled` makes the host **create its own virtual display at the mode the client asks for**
 (the width, height and frame rate in its launch or resume request) when the first client connects, stream that
 display, and remove it after the last client disconnects. The separately installed MTT Virtual Display Driver and its
-fixed mode list are then not needed. The option is on by default on Windows (off elsewhere) and conf-only (not in the
-web UI). Code:
+fixed mode list are then not needed. The option is on by default on Windows (off elsewhere) and on the web UI's
+GameLink tab. Code:
 `src/gamelink/virtual_display.*` (options, mode choice, create/remove state machine) and
 `src/platform/windows/gamelink_vdisplay*.*` (the driver client); the hooks are in `src/display_device.cpp`.
 
@@ -314,8 +315,8 @@ virtual display.
 ## Host actions API
 
 `gamelink_actions = enabled` lets paired clients ask the host to **sleep, cancel a pending sleep, force-quit the game,
-bring Big Picture back, close the window in front, and report status**, each allowed per client. Off by default and
-conf-only. Code: `src/gamelink/actions.*` (options, permissions, request handling, quit state machine) and
+bring Big Picture back, close the window in front, and report status**, each allowed per client. Off by default; it and
+`gamelink_quit_timeout` are on the web UI's GameLink tab, the permissions file is edited by hand. Code: `src/gamelink/actions.*` (options, permissions, request handling, quit state machine) and
 `src/platform/windows/gamelink_actions.cpp` (processes, windows, Steam); the routes are in `src/nvhttp.cpp`. Windows only.
 
 | Option                  | Default    | Effect                                                                         |
@@ -389,6 +390,33 @@ meanwhile, kills what is left, and brings Big Picture back. The log says `GameLi
 nothing in GameLink checks for one. Applications cannot veto `SetSuspendState`; a driver can fail it, and the log then
 says `GameLink: SetSuspendState failed`. With `dd_config_revert_on_disconnect` the layout is reverted first, so the
 game window moves to the physical monitor before the sleep and back on reconnect.
+
+## Web UI
+
+The configuration UI (`https://<host>:47990`, sources in `src_assets/common/assets/web`) is GameLink's own: the
+GameLink icon, wordmark and blue colours (`gamelink.css`, loaded after upstream's `sunshine.css`, recolours the Light,
+Dark and Auto themes; the other themes keep upstream's palette).
+
+- **Home** shows the host's name, the running build (the commit from the version string, `HostStatusCard.vue`), which
+  GameLink features are on, and "What's new in GameLink": the root `CHANGELOG.md`, inlined by Vite at build time
+  (`gamelink_changelog.js` imports `CHANGELOG.md?raw`), newest three entries first with a button for the rest.
+- **Configuration** opens on a **GameLink** tab (`configs/tabs/GameLink.vue`) with the stream shell, sleep, GameLink
+  pad, virtual display and host actions options (the per-client permissions file is not editable there). Its defaults in `configs/config_tabs.json` must match the host's (the virtual display is
+  off by default away from Windows, `applyGamelinkPlatformDefaults`), because saving drops values equal to them. Every upstream option is still on the other tabs.
+- **Featured Apps** is no longer in the navbar; the Applications page links to it.
+
+Nothing in the UI or the host looks for updates: upstream's GitHub release and pre-release checks (home page,
+Applications, the Virtual HID Broker "latest release" column on Troubleshooting) are gone, the `notify_pre_releases`
+option is removed from the host, the UI and `docs/configuration.md` (a leftover line in `gamelink.conf` only logs an "Unrecognized configurable option" warning),
+and so are upstream's website, documentation, Discord, discussion and donation links (also the tray's Donate menu).
+The GameLink options are documented in the GameLink section of `docs/configuration.md`. Links that remain go to driver
+downloads (Virtual HID Broker and ViGEmBus releases pages), and two upstream data services are still used on demand:
+the cover-art search on Applications (LizardByte's GameDB on GitHub) and the Featured Apps directory
+(`app.lizardbyte.dev`).
+
+Preview the UI without a host: `npm ci`, then `SUNSHINE_ASSETS_DIR=<dir> npx vite build` and serve
+`<dir>/assets/web` with any static server that answers `/api/*` (the pages need `/api/config`); `npx vitest run`
+runs the UI tests.
 
 ## Running GameLink on g1
 

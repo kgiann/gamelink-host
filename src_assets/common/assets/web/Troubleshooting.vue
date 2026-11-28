@@ -140,7 +140,7 @@
             <button class="btn btn-outline-secondary driver-refresh-button"
                     type="button"
                     @click="refreshDriverInformation">
-              <refresh-cw :size="17" :class="{ 'driver-release-spinning': driverReleaseLoading }"></refresh-cw>
+              <refresh-cw :size="17"></refresh-cw>
               {{ $t('troubleshooting.driver_refresh') }}
             </button>
           </div>
@@ -151,7 +151,6 @@
                 <tr>
                   <th scope="col">{{ $t('troubleshooting.driver_name') }}</th>
                   <th scope="col">{{ $t('troubleshooting.driver_installed_version') }}</th>
-                  <th scope="col">{{ $t('troubleshooting.driver_latest_version') }}</th>
                   <th scope="col">{{ $t('troubleshooting.driver_supported_versions') }}</th>
                   <th scope="col">{{ $t('troubleshooting.driver_status') }}</th>
                   <th scope="col" class="driver-download-column">
@@ -163,23 +162,6 @@
                 <tr v-if="showVirtualhid">
                   <th scope="row">{{ $t('troubleshooting.virtualhid_driver') }}</th>
                   <td>{{ driverVersion(virtualhid) }}</td>
-                  <td>
-                    <div class="driver-release-state"
-                         :class="driverReleaseStateClass(virtualhid, virtualhidRelease)"
-                         :title="driverReleaseStatusText(virtualhid, virtualhidRelease)"
-                         aria-live="polite">
-                      <refresh-cw v-if="virtualhidRelease.loading"
-                                  :size="17"
-                                  class="driver-release-spinning"></refresh-cw>
-                      <check-circle v-else-if="driverReleaseState(virtualhid, virtualhidRelease) === 'current'"
-                                    :size="17"></check-circle>
-                      <alert-triangle v-else-if="driverReleaseState(virtualhid, virtualhidRelease) === 'outdated'"
-                                      :size="17"></alert-triangle>
-                      <alert-circle v-else :size="17"></alert-circle>
-                      <span>{{ driverLatestVersion(virtualhidRelease) }}</span>
-                    </div>
-                    <small class="driver-release-detail">{{ driverReleaseStatusText(virtualhid, virtualhidRelease) }}</small>
-                  </td>
                   <td>{{ virtualhid.supported_versions }}</td>
                   <td>
                     <span class="status-icon driver-status-icon" :class="driverStatusClass(virtualhid)"
@@ -192,7 +174,7 @@
                   </td>
                   <td class="driver-download-column">
                     <a class="btn btn-outline-primary driver-download-button"
-                       :href="virtualhidRelease.url"
+                       :href="virtualhidReleasesUrl"
                        target="_blank"
                        rel="noopener noreferrer">
                       <download :size="17"></download>
@@ -203,12 +185,6 @@
                 <tr id="vigembus" v-if="showVigembus">
                   <th scope="row">{{ $t('troubleshooting.vigembus_driver') }}</th>
                   <td>{{ driverVersion(vigembus) }}</td>
-                  <td>
-                    <div class="driver-release-state driver-release-neutral">
-                      <alert-circle :size="17"></alert-circle>
-                      <span>{{ $t('troubleshooting.driver_release_eol') }}</span>
-                    </div>
-                  </td>
                   <td>{{ vigembus.supported_versions }}</td>
                   <td>
                     <span class="status-icon driver-status-icon" :class="driverStatusClass(vigembus)"
@@ -621,12 +597,8 @@
             purchase_url: '',
             manage_account_url: '',
           },
-          virtualhidRelease: {
-            loading: false,
-            version: '',
-            url: 'https://github.com/LizardByte/libvirtualhid/releases/latest',
-            error: false,
-          },
+          // GameLink: a plain link to the broker's releases; the UI does not look up the latest release.
+          virtualhidReleasesUrl: 'https://github.com/LizardByte/libvirtualhid/releases',
           vigembus: {
             installed: false,
             version: '',
@@ -798,10 +770,6 @@
           if (this.currentLogIndex === -1) return false;
           return indices.some((i) => i < this.currentLogIndex);
         },
-
-        driverReleaseLoading() {
-          return this.showVirtualhid && this.virtualhidRelease.loading;
-        }
       },
       created() {
         this._logsCopyTimeout = null;
@@ -1020,69 +988,10 @@
             });
         },
         /**
-         * @brief Refresh the installed backend details and latest stable Virtual HID Broker release.
+         * @brief Refresh the installed backend details.
          */
         refreshDriverInformation() {
           this.refreshVirtualInputStatus();
-          this.refreshDriverReleases();
-        },
-        /**
-         * @brief Refresh the latest stable release metadata for Virtual HID Broker.
-         */
-        refreshDriverReleases() {
-          if (this.showVirtualhid) {
-            this.updateLatestRelease(
-              'virtualhidRelease',
-              'LizardByte/libvirtualhid',
-              'https://github.com/LizardByte/libvirtualhid/releases/latest',
-            );
-          }
-        },
-        /**
-         * @brief Fetch one repository's latest non-prerelease release from GitHub.
-         *
-         * @param {string} property Component data property that stores the release metadata.
-         * @param {string} repository GitHub repository in owner/name form.
-         * @param {string} fallbackUrl Releases page used if the API request fails.
-         */
-        updateLatestRelease(property, repository, fallbackUrl) {
-          this[property] = {
-            ...this[property],
-            loading: true,
-            error: false,
-          };
-
-          fetch(`https://api.github.com/repos/${repository}/releases/latest`, {
-            headers: {
-              Accept: 'application/vnd.github+json',
-            },
-          })
-            .then((response) => {
-              if (!response.ok) {
-                throw new Error(`GitHub returned ${response.status}`);
-              }
-              return response.json();
-            })
-            .then((release) => {
-              if (!release.tag_name || release.draft || release.prerelease) {
-                throw new Error('GitHub did not return a stable release');
-              }
-              this[property] = {
-                loading: false,
-                version: release.tag_name,
-                url: release.html_url || fallbackUrl,
-                error: false,
-              };
-            })
-            .catch((error) => {
-              console.error(`Failed to fetch the latest ${repository} release:`, error);
-              this[property] = {
-                loading: false,
-                version: '',
-                url: fallbackUrl,
-                error: true,
-              };
-            });
         },
         refreshVirtualInputStatus() {
           fetch("/api/virtual-input/status")
@@ -1108,104 +1017,6 @@
             .catch((err) => {
               console.error("Failed to fetch virtual input driver status:", err);
             });
-        },
-        /**
-         * @brief Parse a numeric dotted driver or release version.
-         *
-         * @param {string} version Version string, optionally prefixed with "v".
-         * @return {number[]|null} Numeric version parts, or null for an invalid version.
-         */
-        parseDriverVersion(version) {
-          const match = /^v?(\d+(?:\.\d+)*)/i.exec(String(version || '').trim());
-          return match ? match[1].split('.').map(Number) : null;
-        },
-        /**
-         * @brief Compare installed and latest driver versions.
-         *
-         * @param {string} installedVersion Installed driver version.
-         * @param {string} latestVersion Latest stable release version.
-         * @return {number|null} Negative if outdated, zero if equal, positive if newer, or null if invalid.
-         */
-        compareDriverVersions(installedVersion, latestVersion) {
-          const installedParts = this.parseDriverVersion(installedVersion);
-          const latestParts = this.parseDriverVersion(latestVersion);
-          if (!installedParts || !latestParts) {
-            return null;
-          }
-
-          const partCount = Math.max(installedParts.length, latestParts.length);
-          for (let index = 0; index < partCount; ++index) {
-            const installedPart = installedParts[index] || 0;
-            const latestPart = latestParts[index] || 0;
-            if (installedPart !== latestPart) {
-              return installedPart > latestPart ? 1 : -1;
-            }
-          }
-          return 0;
-        },
-        /**
-         * @brief Get the availability state for one installed driver and GitHub release.
-         *
-         * @param {object} driver Installed driver status.
-         * @param {object} release Latest GitHub release status.
-         * @return {string} Release state used to select the icon and message.
-         */
-        driverReleaseState(driver, release) {
-          if (release.loading) {
-            return 'loading';
-          }
-          if (release.error || !release.version) {
-            return 'unavailable';
-          }
-          if (!driver.installed) {
-            return 'not-installed';
-          }
-
-          const comparison = this.compareDriverVersions(driver.version, release.version);
-          if (comparison === null) {
-            return 'unknown';
-          }
-          return comparison >= 0 ? 'current' : 'outdated';
-        },
-        /**
-         * @brief Get the localized release comparison message for a driver.
-         *
-         * @param {object} driver Installed driver status.
-         * @param {object} release Latest GitHub release status.
-         * @return {string} Localized release comparison message.
-         */
-        driverReleaseStatusText(driver, release) {
-          const state = this.driverReleaseState(driver, release).replace('-', '_');
-          return this.$t(`troubleshooting.driver_release_${state}`);
-        },
-        /**
-         * @brief Get a theme-aware text class for a driver release state.
-         *
-         * @param {object} driver Installed driver status.
-         * @param {object} release Latest GitHub release status.
-         * @return {string} CSS class for the release icon and version.
-         */
-        driverReleaseStateClass(driver, release) {
-          const state = this.driverReleaseState(driver, release);
-          if (state === 'current') {
-            return 'driver-release-current';
-          }
-          if (state === 'outdated') {
-            return 'driver-release-outdated';
-          }
-          return 'driver-release-neutral';
-        },
-        /**
-         * @brief Format a latest release version for the drivers table.
-         *
-         * @param {object} release Latest GitHub release status.
-         * @return {string} Release version or a localized placeholder.
-         */
-        driverLatestVersion(release) {
-          if (release.loading) {
-            return this.$t('troubleshooting.driver_release_checking');
-          }
-          return release.version || this.$t('troubleshooting.driver_release_unavailable');
         },
         applyLicenseStatus(status) {
           this.virtualhidLicense = {

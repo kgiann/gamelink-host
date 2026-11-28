@@ -3,7 +3,7 @@
     <nav class="navbar navbar-expand-lg navbar-sunshine">
       <div class="container-fluid">
         <RouterLink class="navbar-brand" to="/" title="GameLink">
-          <img src="/images/logo-sunshine-45.png" height="45" alt="GameLink">
+          <GameLinkBrand/>
         </RouterLink>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarSupportedContent"
                 aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
@@ -27,12 +27,6 @@
               <RouterLink class="nav-link" to="/apps">
                 <Layers :size="18" class="icon"></Layers>
                 {{ $t('navbar.applications') }}
-              </RouterLink>
-            </li>
-            <li class="nav-item">
-              <RouterLink class="nav-link" to="/featured">
-                <Star :size="18" class="icon"></Star>
-                {{ $t('navbar.featured') }}
               </RouterLink>
             </li>
             <li class="nav-item">
@@ -82,18 +76,19 @@
 </template>
 
 <script>
-import { CircleUserRound, Home, Info, Layers, Lock, LogOut, Settings, Shield, Star } from '@lucide/vue'
+import { CircleUserRound, Home, Info, Layers, Lock, LogOut, Settings, Shield } from '@lucide/vue'
+import GameLinkBrand from './GameLinkBrand.vue'
 import ThemeToggle from './ThemeToggle.vue'
 import Notification from './Notification.vue'
 
 export default {
   components: {
+    GameLinkBrand,
     ThemeToggle,
     Notification,
     Home,
     Lock,
     Layers,
-    Star,
     Settings,
     Shield,
     Info,

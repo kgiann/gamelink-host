@@ -887,7 +887,6 @@ namespace config {
     "ipv4",  // Address family
     {},  // Bind address
     platf::appdata().string() + "/gamelink.log",  // log file
-    false,  // notify_pre_releases
     true,  // system_tray
     {},  // prep commands
     {},  // csrf_allowed_origins
@@ -1931,7 +1930,6 @@ namespace config {
     bool_f(vars, "high_resolution_scrolling", input.high_resolution_scrolling);
     bool_f(vars, "native_pen_touch", input.native_pen_touch);
 
-    bool_f(vars, "notify_pre_releases", sunshine.notify_pre_releases);
     bool_f(vars, "system_tray", sunshine.system_tray);
 
     int port = sunshine.port;

@@ -4,16 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../src_assets/common/assets/web/Navbar.vue', () => ({
   default: { template: '<div />' },
 }))
-vi.mock('../../src_assets/common/assets/web/ResourceCard.vue', () => ({
-  default: { template: '<div />' },
-}))
 
 import Home from '../../src_assets/common/assets/web/Home.vue'
 
 async function mountHome(platform, { developmentVersion = true, licensed = true, serviceAvailable = true, gamepadDriver = 'virtualhid', permissions = [] } = {}) {
   vi.stubGlobal('fetch', vi.fn(async url => {
     if (url === './api/config') {
-      return { json: async () => ({ platform, controller: 'enabled', gamepad_driver: gamepadDriver, version: '2026.927.1200' }) }
+      return { json: async () => ({ platform, controller: 'enabled', gamepad_driver: gamepadDriver, version: '0.0.0-b59485bc', sunshine_name: 'g1' }) }
     }
     if (url === './api/virtual-input/status') {
       return {
@@ -31,12 +28,6 @@ async function mountHome(platform, { developmentVersion = true, licensed = true,
     }
     if (url === './api/logs') {
       return { text: async () => '' }
-    }
-    if (url === 'https://api.github.com/repos/SunshineStream/Sunshine/releases/latest') {
-      return { json: async () => ({ tag_name: 'v2026.927.1200' }) }
-    }
-    if (url === 'https://api.github.com/repos/SunshineStream/Sunshine/releases') {
-      return { json: async () => [{ tag_name: 'v2026.927.1200', prerelease: true }] }
     }
     throw new Error(`Unexpected fetch: ${url}`)
   }))
@@ -119,6 +110,21 @@ describe('development broker home notice', () => {
     const wrapper = await mountHome('macos', { gamepadDriver: 'none' })
 
     expect(wrapper.find('.alert.my-4').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('GameLink home tab', () => {
+  it('shows the running build and the bundled changelog without contacting any other host', async () => {
+    const wrapper = await mountHome('windows', { gamepadDriver: 'gamelink' })
+
+    expect(wrapper.get('#host-status h2').text()).toBe('g1')
+    expect(wrapper.get('#host-status .gamelink-commit').text()).toBe('b59485bc')
+    expect(wrapper.find('#changelog h3').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('index.version_latest')
+    for (const [url] of fetch.mock.calls) {
+      expect(url).toMatch(/^\.\/api\//)
+    }
     wrapper.unmount()
   })
 })

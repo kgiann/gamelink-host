@@ -15,6 +15,10 @@
           <layers-plus :size="18" class="icon"></layers-plus>
           {{ $t('apps.add_new') }}
         </button>
+        <!-- GameLink: Featured Apps is not in the navbar; it stays reachable from here. -->
+        <RouterLink class="btn btn-outline-secondary" to="/featured">
+          {{ $t('navbar.featured') }}
+        </RouterLink>
       </div>
       <!-- Right side actions -->
       <div class="d-flex align-items-center gap-2" v-if="apps && apps.length > 0">
@@ -382,9 +386,6 @@
               <div class="form-text" v-else-if="platform === 'macos'"><b>{{ $t('apps.env_displayplacer_example') }}</b>
                 <pre>sh -c "displayplacer "id:&lt;screenId&gt; res:${SUNSHINE_CLIENT_WIDTH}x${SUNSHINE_CLIENT_HEIGHT} hz:${SUNSHINE_CLIENT_FPS} scaling:on origin:(0,0) degree:0""</pre>
               </div>
-              <div class="form-text"><a
-                  :href="`${documentationBaseUrl}/md_docs_2app__examples.html`"
-                  target="_blank">{{ $t('_common.see_more') }}</a></div>
             </div>
           </div>
           <!-- Save buttons -->
@@ -571,7 +572,6 @@
   import Navbar from './Navbar.vue'
   import Checkbox from './Checkbox.vue'
   import { apiFetch } from './fetch_utils'
-  import SunshineVersion from './sunshine_version'
   import { Modal } from 'bootstrap/dist/js/bootstrap'
   import {
     ArrowDown,
@@ -705,21 +705,9 @@
         searchQuery: "",
         sortMode: "default",
         deleteTarget: null,
-        version: null,
-        githubVersion: null,
       };
     },
     computed: {
-      installedVersionNotStable() {
-        if (!this.githubVersion || !this.version) {
-          return false;
-        }
-        return this.version.isGreater(this.githubVersion);
-      },
-      documentationBaseUrl() {
-        const docsVersion = this.installedVersionNotStable ? 'master' : 'latest'
-        return `https://docs.lizardbyte.dev/projects/sunshine/${docsVersion}`
-      },
       displayedApps() {
         let list = this.apps.map((app, index) => ({ app, index }));
 
@@ -782,13 +770,7 @@
         .then(r => r.json())
         .then(r => {
           this.platform = r.platform;
-          this.version = new SunshineVersion(null, r.version);
         });
-
-      fetch("https://api.github.com/repos/SunshineStream/Sunshine/releases/latest")
-        .then((r) => r.json())
-        .then((r) => this.githubVersion = new SunshineVersion(r, null))
-        .catch((e) => console.error(e));
     },
     methods: {
       newApp() {

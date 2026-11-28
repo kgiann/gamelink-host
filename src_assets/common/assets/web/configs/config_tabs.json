@@ -1,5 +1,21 @@
 [
   {
+    "id": "gamelink",
+    "nameKey": "config.category_gamelink",
+    "options": {
+      "gamelink_hide_cursor": "enabled",
+      "gamelink_hide_taskbar": "enabled",
+      "gamelink_focus_steam": "enabled",
+      "gamelink_keep_focus": "enabled",
+      "gamelink_sleep_on_disconnect": "enabled",
+      "gamelink_sleep_delay": 30,
+      "gamelink_pad_swap_face_buttons": "disabled",
+      "gamelink_virtual_display": "enabled",
+      "gamelink_actions": "disabled",
+      "gamelink_quit_timeout": 10
+    }
+  },
+  {
     "id": "general",
     "nameKey": "config.category_general",
     "options": {
@@ -7,7 +23,6 @@
       "sunshine_name": "",
       "min_log_level": 2,
       "global_prep_cmd": [],
-      "notify_pre_releases": "disabled",
       "system_tray": "enabled"
     }
   },

@@ -4,6 +4,8 @@ import 'bootstrap/dist/css/bootstrap.min.css'
 // Load Sunshine.css after bootstrap to override some of the styles.
 // Makes themes load and style correctly.
 import './sunshine.css'
+// GameLink colours, after sunshine.css so they win.
+import './gamelink.css'
 
 // must import even if not implicitly using here
 // https://github.com/aurelia/skeleton-navigation/issues/894
