@@ -55,7 +55,7 @@ describe('GameLink configuration tab', () => {
       expect(gamelinkTab.options[key]).toBe('enabled')
     }
     expect(gamelinkTab.options.gamelink_pad_swap_face_buttons).toBe('disabled')
-    expect(gamelinkTab.options.gamelink_actions).toBe('disabled')
+    expect(gamelinkTab.options.gamelink_actions).toBe('enabled')
   })
 
   it('no longer offers the pre-release notification option', () => {
@@ -84,13 +84,14 @@ describe('GameLink configuration tab', () => {
     expect(String(config.gamelink_quit_timeout)).toBe('20')
   })
 
-  it('shows the virtual display as off by default away from Windows', () => {
+  it('shows the virtual display and host actions as off by default away from Windows', () => {
     const wrapper = mount(GameLink, {
       props: { platform: 'linux', config: { ...structuredClone(gamelinkTab.options), gamelink_virtual_display: 'disabled' } },
       global: { mocks: { $t: key => key } },
     })
     const label = wrapper.get('label[for="gamelink_virtual_display"]')
     expect(label.text()).toContain('_common.disabled_def_cbox')
+    expect(wrapper.get('label[for="gamelink_actions"]').text()).toContain('_common.disabled_def_cbox')
     expect(wrapper.get('#gamelink_pads').element.checked).toBe(false)
   })
 

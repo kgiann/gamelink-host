@@ -449,6 +449,8 @@
         </li>
       </ul>
     </div>
+    <!-- GameLink: host actions permissions of each paired client -->
+    <GameLinkPermissions :clients="clients"></GameLinkPermissions>
     <!-- Logs -->
     <div class="card my-4">
       <div class="card-body">
@@ -496,6 +498,7 @@
 
 <script>
     import Navbar from './Navbar.vue'
+    import GameLinkPermissions from './GameLinkPermissions.vue'
     import { apiFetch } from './fetch_utils'
     import {
       AlertCircle,
@@ -527,6 +530,7 @@
     export default {
       components: {
         Navbar,
+        GameLinkPermissions,
         AlertCircle,
         AlertTriangle,
         Check,

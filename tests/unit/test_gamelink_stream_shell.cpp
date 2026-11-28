@@ -309,11 +309,14 @@ TEST(GameLinkShellFeaturesTest, ListsEnabledFeaturesSupportedByThePlatform) {
 TEST(GameLinkShellFeaturesTest, GlobalFeaturesFollowTheActiveConfig) {
   const auto original_options = gamelink::shell::config;
   const auto original_vdisplay = gamelink::vdisplay::config;
+  const auto original_actions = gamelink::actions::config;
   gamelink::shell::config = {true, false, false, false, 30s};
   gamelink::vdisplay::config = {};
+  gamelink::actions::config = {};
   EXPECT_EQ(gamelink::shell::features(), "cursor");
   gamelink::shell::config = original_options;
   gamelink::vdisplay::config = original_vdisplay;
+  gamelink::actions::config = original_actions;
 }
 
 TEST(GameLinkShellFeaturesTest, GlobalFeaturesListTheActionsApiAndSteamWhenEnabled) {

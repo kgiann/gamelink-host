@@ -52,6 +52,9 @@ async function mountTroubleshooting(platform, gamepadDriver, licenseStatus = {},
     if (url === './api/clients/list') {
       return { json: async () => ({ status: true, named_certs: [] }) }
     }
+    if (url === './api/gamelink/permissions') {
+      return { json: async () => ({ status: true, enabled: true, valid: true, available: ['status'], clients: {}, default: [], warnings: [] }) }
+    }
     throw new Error(`Unexpected fetch: ${url}`)
   }))
 
@@ -113,6 +116,14 @@ describe('virtual input troubleshooting', () => {
       wrapper.unmount()
       i18n.dispose()
     }
+  })
+
+  it('shows the GameLink app permissions card after the paired devices', async () => {
+    const wrapper = await mountTroubleshooting('windows', '')
+    const html = wrapper.html()
+    expect(wrapper.find('#gamelink-permissions').exists()).toBe(true)
+    expect(html.indexOf('id="unpair"')).toBeLessThan(html.indexOf('id="gamelink-permissions"'))
+    expect(fetch).toHaveBeenCalledWith('./api/gamelink/permissions')
   })
 
   it('orders permission rows consistently across platforms', async () => {

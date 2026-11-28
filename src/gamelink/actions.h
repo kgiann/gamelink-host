@@ -28,7 +28,9 @@
  */
 namespace gamelink::actions {
   /**
-   * @brief Host actions options read from `gamelink.conf`. Everything defaults to off.
+   * @brief Host actions options read from `gamelink.conf`.
+   *
+   * A value-initialised `config_t` turns the API off; the host starts from `defaults`.
    */
   struct config_t {
     bool enabled = false;  ///< Serve the actions API and advertise it.
@@ -36,7 +38,28 @@ namespace gamelink::actions {
   };
 
   /**
-   * @brief Active host actions options.
+   * @brief The host's defaults for a config without host actions options.
+   *
+   * On Windows the API is on. That alone allows nothing: each client needs permissions in `gamelink_permissions.json`,
+   * and a missing file or an empty `default` list leaves every client with none. Other platforms have no actions
+   * backend, so it is off there.
+   */
+  inline constexpr config_t defaults {
+#ifdef _WIN32
+    .enabled = true,
+#else
+    .enabled = false,
+#endif
+    .quit_timeout = std::chrono::seconds {10},
+  };
+
+  /**
+   * @brief Name of the per-client permissions file in the config folder.
+   */
+  inline constexpr std::string_view permissions_file_name = "gamelink_permissions.json";
+
+  /**
+   * @brief Active host actions options, starting from `defaults`.
    */
   extern config_t config;
 
@@ -165,6 +188,18 @@ namespace gamelink::actions {
      * @return The client's permissions.
      */
     mask_t permissions(const client_t &client);
+
+    /**
+     * @brief Make the next lookup re-read the file even if its time and size look unchanged.
+     */
+    void invalidate();
+
+    /**
+     * @brief The permissions file.
+     *
+     * @return Its path.
+     */
+    const std::filesystem::path &file() const;
 
   private:
     /**
@@ -745,6 +780,18 @@ namespace gamelink::actions {
     mask_t permissions(const client_t &client);
 
     /**
+     * @brief The permissions file this service reads.
+     *
+     * @return Its path.
+     */
+    const std::filesystem::path &permissions_file() const;
+
+    /**
+     * @brief Re-read the permissions file on the next lookup, after it was written.
+     */
+    void reload_permissions();
+
+    /**
      * @brief Answer `/gamelink/status`.
      *
      * @param client Requesting client.
@@ -881,6 +928,18 @@ namespace gamelink::actions {
    * @return Names, or an empty string when none or before init().
    */
   std::string allowed_actions(const client_t &client);
+
+  /**
+   * @brief The permissions file of the process-wide service.
+   *
+   * @return The file given to init(), or `gamelink_permissions.json` in the config folder before init().
+   */
+  std::filesystem::path permissions_path();
+
+  /**
+   * @brief Make the process-wide service re-read its permissions file, after the web UI wrote it.
+   */
+  void reload_permissions();
 
   /**
    * @brief Answer `/gamelink/status` with the process-wide service.

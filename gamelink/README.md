@@ -342,24 +342,36 @@ virtual display.
 
 ## Host actions API
 
-`gamelink_actions = enabled` lets paired clients ask the host to **sleep, cancel a pending sleep, force-quit the game,
+The host actions API lets paired clients ask the host to **sleep, cancel a pending sleep, force-quit the game,
 bring Big Picture back, close the window in front, report status, list the installed Steam games with their artwork,
-and start or switch to one**, each allowed per client. Off by default; it and
-`gamelink_quit_timeout` are on the web UI's GameLink tab, the permissions file is edited by hand. Code: `src/gamelink/actions.*` (options, permissions, request handling, quit state machine) and
+and start or switch to one**, each allowed per client. On by default (Windows), but a client may do nothing until it is
+granted permissions; `gamelink_actions = disabled` turns the API off. The options are on the web UI's GameLink tab,
+the permissions on its Troubleshooting page. Code: `src/gamelink/actions.*` (options, permissions, request handling,
+quit state machine), `src/gamelink/permissions.*` (the web UI's edits of the permissions file),
 `src/platform/windows/gamelink_actions.cpp` (processes, windows, Steam), `src/gamelink/steam.*` (Steam library files and
-artwork); the routes are in `src/nvhttp.cpp`. Windows only.
+artwork); the routes are in `src/nvhttp.cpp`, the web UI's in `src/confighttp.cpp`. Windows only.
 
 | Option                  | Default    | Effect                                                                         |
 |-------------------------|------------|--------------------------------------------------------------------------------|
-| `gamelink_actions`      | `disabled` | Serve the endpoints below and advertise them.                                  |
+| `gamelink_actions`      | `enabled`  | Serve the endpoints below and advertise them (Windows; `disabled` elsewhere).  |
 | `gamelink_quit_timeout` | `10`       | Seconds (1 to 300) `quit_game` (and a game switch) waits for the game to close before killing it. |
 
 ### Permissions
 
-Per-client permissions live in `config\gamelink_permissions.json` next to `gamelink.conf`. The host re-reads it when it
-changes, so edits need no restart. A client is matched by its UUID (from `gamelink_state.json`) or else by its name
-(as in the web UI's client list); clients not listed get `default`. `all` means every permission. A missing or invalid
-file allows nothing; unknown names are logged and ignored.
+Per-client permissions live in `config\gamelink_permissions.json` next to `gamelink.conf`. **A fresh install has no
+file, which allows nothing**: with the API on, a paired client gets `403` for every endpoint and an empty
+`<GameLinkActions>` until permissions are granted. A client is matched by its UUID (from `gamelink_state.json`) or else
+by its name (as in the web UI's client list); clients not listed get `default`. `all` means every permission, including
+ones added later. A missing or invalid file allows nothing; unknown names are logged and ignored.
+
+Grant them in the web UI under **Troubleshooting → GameLink app permissions**: one row per paired client, the `default`
+row ("Other devices") and a row per entry of a client that is no longer paired. Each change is written at once (atomic
+replace, same format as by hand; other entries, unknown keys and key order are kept) and the host re-reads the file
+without a restart. A paired client without an entry shows the default; changing it creates an entry under its name.
+"Use default" removes a client's entry. Unpairing a client keeps its entry, listed as "Not paired" until forgotten; it
+applies again if a device pairs under that name, as when a client is re-paired after a rename (the host has no rename,
+so a new name means a new pairing and a new entry; the old one stays until forgotten). An invalid file is shown, not
+overwritten. The file can still be edited by hand; the host also re-reads it when it changes.
 
 ```json
 {
@@ -479,8 +491,11 @@ Dark and Auto themes; the other themes keep upstream's palette).
   GameLink features are on, and "What's new in GameLink": the root `CHANGELOG.md`, inlined by Vite at build time
   (`gamelink_changelog.js` imports `CHANGELOG.md?raw`), newest three entries first with a button for the rest.
 - **Configuration** opens on a **GameLink** tab (`configs/tabs/GameLink.vue`) with the stream shell, sleep, GameLink
-  pad, virtual display and host actions options (the per-client permissions file is not editable there). Its defaults in `configs/config_tabs.json` must match the host's (the virtual display is
-  off by default away from Windows, `applyGamelinkPlatformDefaults`), because saving drops values equal to them. Every upstream option is still on the other tabs.
+  pad, virtual display and host actions options. Its defaults in `configs/config_tabs.json` must match the host's (the
+  virtual display and host actions are off by default away from Windows, `applyGamelinkPlatformDefaults`), because
+  saving drops values equal to them. Every upstream option is still on the other tabs.
+- **Troubleshooting** has a **GameLink app permissions** card after the paired devices (`GameLinkPermissions.vue`, over
+  `GET`/`POST /api/gamelink/permissions`, behind the web UI's login and CSRF check; see [Permissions](#permissions)).
 - **Featured Apps** is no longer in the navbar; the Applications page links to it.
 
 Nothing in the UI or the host looks for updates: upstream's GitHub release and pre-release checks (home page,

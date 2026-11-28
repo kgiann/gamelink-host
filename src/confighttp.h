@@ -190,6 +190,22 @@ namespace confighttp {
    */
   void requestPermission(const resp_https_t &response, const req_https_t &request);
 
+  /**
+   * @brief GameLink: return the host actions permissions to the Web UI.
+   *
+   * @param response HTTPS response receiving the permissions JSON.
+   * @param request Authenticated HTTPS request.
+   */
+  void getGameLinkPermissions(const resp_https_t &response, const req_https_t &request);
+
+  /**
+   * @brief GameLink: change one client's host actions permissions, or the default, from the Web UI.
+   *
+   * @param response HTTPS response receiving the updated permissions JSON.
+   * @param request Authenticated, CSRF protected request.
+   */
+  void saveGameLinkPermissions(const resp_https_t &response, const req_https_t &request);
+
   void getVirtualInputLicense(const resp_https_t &response, const req_https_t &request);
 
   void updateVirtualInputLicense(const resp_https_t &response, const req_https_t &request);

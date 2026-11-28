@@ -252,19 +252,21 @@ when the last one disconnects. `gamelink/README.md` describes how each one works
             Windows only: let paired clients sleep the host, cancel a pending sleep, force-quit the game, bring Big Picture
             back, close the window in front, list the installed Steam games with their artwork and start or switch to
             one, as allowed per client in `gamelink_permissions.json`. It also switches games: a launch that replaces a
-            running game waits up to `gamelink_quit_timeout` for it to close.
+            running game waits up to `gamelink_quit_timeout` for it to close. On its own this allows nothing: a client
+            needs permissions, granted in the web UI (Troubleshooting) or in `gamelink_permissions.json`, and a fresh
+            install grants none.
         </td>
     </tr>
     <tr>
         <td>Default</td>
         <td colspan="2">@code{}
-            disabled
+            enabled
             @endcode</td>
     </tr>
     <tr>
         <td>Example</td>
         <td colspan="2">@code{}
-            gamelink_actions = enabled
+            gamelink_actions = disabled
             @endcode</td>
     </tr>
 </table>

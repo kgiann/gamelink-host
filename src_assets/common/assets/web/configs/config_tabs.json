@@ -11,7 +11,7 @@
       "gamelink_sleep_delay": 30,
       "gamelink_pad_swap_face_buttons": "disabled",
       "gamelink_virtual_display": "enabled",
-      "gamelink_actions": "disabled",
+      "gamelink_actions": "enabled",
       "gamelink_quit_timeout": 10
     }
   },

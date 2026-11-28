@@ -49,6 +49,8 @@
 #include "crypto.h"
 #include "display_device.h"
 #include "file_handler.h"
+#include "gamelink/actions.h"
+#include "gamelink/permissions.h"
 #include "globals.h"
 #include "httpcommon.h"
 #include "input.h"
@@ -1484,6 +1486,74 @@ namespace confighttp {
   }
 
   /**
+   * @brief GameLink: get the host actions permissions file, for granting permissions in the web UI.
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   *
+   * The answer has `valid`, `available`, `clients`, `default` and `warnings` from the file, and `enabled`, whether
+   * the actions API is serving clients.
+   *
+   * @api_examples{/api/gamelink/permissions|:| GET|:| null}
+   */
+  void getGameLinkPermissions(const resp_https_t &response, const req_https_t &request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    nlohmann::json output_tree = gamelink::actions::read_permissions_file(gamelink::actions::permissions_path());
+    output_tree["enabled"] = gamelink::actions::enabled();
+    output_tree["status"] = true;
+    send_response(response, output_tree);
+  }
+
+  /**
+   * @brief GameLink: change one entry of the host actions permissions file; the host uses it at once.
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   * The body for the POST request should be JSON serialized in one of the following formats:
+   * @code{.json}
+   * { "client": "<name or uuid>", "permissions": ["status", "sleep"] }
+   * { "client": "<name or uuid>", "remove": true }
+   * { "permissions": [] }
+   * @endcode
+   * The last form sets the `default` list. The answer is the file as GET returns it.
+   *
+   * @api_examples{/api/gamelink/permissions|:| POST|:| {"client":"Apple TV","permissions":["all"]}}
+   */
+  void saveGameLinkPermissions(const resp_https_t &response, const req_https_t &request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+    std::string client_id = get_client_id(request);
+    if (!validate_csrf_token(response, request, client_id)) {
+      return;
+    }
+    if (!check_content_type(response, request, "application/json")) {
+      return;
+    }
+
+    print_req(request);
+
+    std::stringstream ss;
+    ss << request->content.rdbuf();
+    std::string error;
+    const auto path = gamelink::actions::permissions_path();
+    const auto change = gamelink::actions::parse_permission_change(ss.str(), error);
+    if (!change || !gamelink::actions::change_permissions_file(path, *change, error)) {
+      BOOST_LOG(warning) << "GameLink permissions: "sv << error;
+      bad_request(response, error);
+      return;
+    }
+
+    nlohmann::json output_tree = gamelink::actions::read_permissions_file(path);
+    output_tree["enabled"] = gamelink::actions::enabled();
+    output_tree["status"] = true;
+    send_response(response, output_tree);
+  }
+
+  /**
    * @brief Unpair a client.
    * @param response The HTTP response object.
    * @param request The HTTP request object.
@@ -2590,6 +2660,8 @@ namespace confighttp {
     server.resource["^/api/config$"]["GET"] = getConfig;
     server.resource["^/api/config$"]["POST"] = saveConfig;
     server.resource["^/api/configLocale$"]["GET"] = getLocale;
+    server.resource["^/api/gamelink/permissions$"]["GET"] = getGameLinkPermissions;
+    server.resource["^/api/gamelink/permissions$"]["POST"] = saveGameLinkPermissions;
     server.resource["^/api/covers/([0-9]+)$"]["GET"] = getCover;
     server.resource["^/api/covers/upload$"]["POST"] = uploadCover;
     server.resource["^/api/csrf-token$"]["GET"] = getCSRFToken;

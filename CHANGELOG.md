@@ -5,6 +5,15 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Host actions on by default, permissions granted in the web UI
+- The actions API had to be turned on in `gamelink.conf`, and permissions meant editing `gamelink_permissions.json`.
+- `gamelink_actions` now defaults to `enabled` on Windows; a fresh install still allows nothing until a client is
+  granted permissions. Troubleshooting has a "GameLink app permissions" card: each paired client, the default and
+  unpaired entries, with grouped toggles and "Everything"; changes apply at once (`/api/gamelink/permissions`,
+  `src/gamelink/permissions.*`, `GameLinkPermissions.vue`).
+- Unit, endpoint and vitest tests, run on g1. Deployed on g1 without the option line: turning a test client down to
+  "See host status" in the card took effect at once (`/serverinfo` lists only `status`, the library answers 403).
+
 ### Steam opens the GameLink Xbox pad
 - A client controller reported as Xbox got a GameLink Xbox pad that Steam never opened: Steam's SDL leaves Xbox pads
   on Windows to XInput, which only lists pads with Microsoft's xinputhid filter, and ours had none.

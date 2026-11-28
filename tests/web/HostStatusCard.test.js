@@ -34,13 +34,14 @@ describe('gamelink features', () => {
     expect(isOptionOn(null, 'gamelink_virtual_display')).toBe(true)
     expect(isOptionOn({ platform: 'windows' }, 'gamelink_virtual_display')).toBe(true)
     expect(isOptionOn({ platform: 'linux' }, 'gamelink_virtual_display')).toBe(false)
-    expect(isOptionOn({}, 'gamelink_actions')).toBe(false)
+    expect(isOptionOn({}, 'gamelink_actions')).toBe(true)
+    expect(isOptionOn({ platform: 'linux' }, 'gamelink_actions')).toBe(false)
   })
 
   it('turns the virtual display default off away from Windows only', () => {
     expect(gamelinkDefaultsFor('windows')).toBe(gamelinkDefaults)
     expect(gamelinkDefaultsFor(undefined)).toBe(gamelinkDefaults)
-    expect(gamelinkDefaultsFor('macos')).toEqual({ ...gamelinkDefaults, gamelink_virtual_display: 'disabled' })
+    expect(gamelinkDefaultsFor('macos')).toEqual({ ...gamelinkDefaults, gamelink_virtual_display: 'disabled', gamelink_actions: 'disabled' })
 
     const tabs = [{ id: 'general', options: {} }, { id: 'gamelink', options: {} }]
     applyGamelinkPlatformDefaults(tabs, 'linux')
@@ -85,7 +86,7 @@ describe('gamelink features', () => {
       sleep: true,
       pad: true,
       virtual_display: true,
-      actions: false,
+      actions: true,
     })
     expect(features.find(f => f.id === 'sleep').params).toEqual({ seconds: 45 })
   })

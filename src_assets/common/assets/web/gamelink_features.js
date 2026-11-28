@@ -4,7 +4,8 @@ import configTabs from './configs/config_tabs.json'
 export const gamelinkDefaults = configTabs.find(tab => tab.id === 'gamelink').options;
 
 /**
- * @brief The GameLink tab defaults for a platform: the virtual display is on by default only on Windows.
+ * @brief The GameLink tab defaults for a platform: the virtual display and host actions are on by default only on
+ * Windows.
  *
  * @param {?string} platform Host platform from `/api/config`; unknown counts as Windows.
  * @return {object} Option defaults.
@@ -13,7 +14,7 @@ export function gamelinkDefaultsFor(platform) {
   if (!platform || platform === 'windows') {
     return gamelinkDefaults;
   }
-  return { ...gamelinkDefaults, gamelink_virtual_display: 'disabled' };
+  return { ...gamelinkDefaults, gamelink_virtual_display: 'disabled', gamelink_actions: 'disabled' };
 }
 
 /**

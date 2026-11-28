@@ -30,6 +30,7 @@
 #include <src/config.h>
 #include <src/confighttp.h>
 #include <src/crypto.h>
+#include <src/gamelink/actions.h>
 #include <src/httpcommon.h>
 #include <src/network.h>
 #include <src/nvhttp.h>
@@ -344,6 +345,8 @@ protected:
     server->resource["^/pairing-test$"]["GET"] = confighttp::getPendingPairings;
     server->resource["^/pairing-test$"]["POST"] = confighttp::savePin;
     server->resource["^/portal-token-reset-test$"]["POST"] = confighttp::resetPortalToken;
+    server->resource["^/gamelink-permissions-test$"]["GET"] = confighttp::getGameLinkPermissions;
+    server->resource["^/gamelink-permissions-test$"]["POST"] = confighttp::saveGameLinkPermissions;
     server->resource["^/api/apps$"]["POST"] = confighttp::saveApp;
     server->default_resource["GET"] = confighttp::getFallbackPage;
 
@@ -573,6 +576,8 @@ INSTANTIATE_TEST_SUITE_P(
     endpoint_request_t {"BrowseDirectory", "GET", "/browse-test", ""},
     endpoint_request_t {"PairingList", "GET", "/pairing-test", ""},
     endpoint_request_t {"PortalTokenReset", "POST", "/portal-token-reset-test", ""},
+    endpoint_request_t {"GameLinkPermissions", "GET", "/gamelink-permissions-test", ""},
+    endpoint_request_t {"GameLinkPermissionsUpdate", "POST", "/gamelink-permissions-test", R"({"permissions":[]})"},
     endpoint_request_t {"VirtualInputStatus", "GET", "/virtual-input-status-test", ""},
     endpoint_request_t {"VirtualInputLicense", "GET", "/virtual-input-license-test", ""},
     endpoint_request_t {"VirtualInputLicenseUpdate", "POST", "/virtual-input-license-test", R"({"action":"validate"})"}
@@ -597,6 +602,7 @@ INSTANTIATE_TEST_SUITE_P(
   testing::Values(
     endpoint_request_t {"CsrfValidation", "POST", "/csrf-validate-test", ""},
     endpoint_request_t {"PortalTokenReset", "POST", "/portal-token-reset-test", ""},
+    endpoint_request_t {"GameLinkPermissionsUpdate", "POST", "/gamelink-permissions-test", R"({"permissions":[]})"},
     endpoint_request_t {"VirtualInputLicenseUpdate", "POST", "/virtual-input-license-test", R"({"action":"validate"})"}
   ),
   endpoint_request_name
@@ -770,6 +776,61 @@ TEST_F(ConfigHttpTest, PortalTokenResetHandlesSavedTokenForCurrentPlatform) {
 #else
   EXPECT_TRUE(std::filesystem::exists(token_path));
 #endif
+}
+
+TEST_F(ConfigHttpTest, GameLinkPermissionsAreReadAndChangedForTheRunningHost) {
+  const auto original = gamelink::actions::config;
+  const auto file = test_web_dir / gamelink::actions::permissions_file_name;
+  {
+    std::ofstream {file} << R"({"clients": {"Old iPad": ["status"]}, "default": []})";
+  }
+  gamelink::actions::config = {true, std::chrono::seconds {10}};
+  auto guard = gamelink::actions::init(file);
+
+  SimpleWeb::CaseInsensitiveMultimap get_headers;
+  get_headers.emplace("Authorization", create_auth_header("testuser", "testpass"));
+  const auto listed = client->request("GET", "/gamelink-permissions-test", "", get_headers);
+  ASSERT_EQ(listed->status_code, "200 OK");
+  const auto before = nlohmann::json::parse(listed->content.string());
+  EXPECT_TRUE(before.at("status").get<bool>());
+  EXPECT_TRUE(before.at("valid").get<bool>());
+  EXPECT_EQ(before.at("enabled").get<bool>(), gamelink::actions::enabled());
+  EXPECT_EQ(before.at("clients").dump(), R"({"Old iPad":["status"]})");
+  EXPECT_EQ(before.at("available").at(0), "status");
+
+  const auto headers = authenticated_json_headers();
+  const auto saved = client->request("POST", "/gamelink-permissions-test", R"({"client":"GameLink - Apple TV","permissions":["sleep","status"]})", headers);
+  ASSERT_EQ(saved->status_code, "200 OK");
+  const auto after = nlohmann::json::parse(saved->content.string());
+  EXPECT_TRUE(after.at("status").get<bool>());
+  EXPECT_EQ(after.at("clients").dump(), R"({"GameLink - Apple TV":["status","sleep"],"Old iPad":["status"]})");
+#ifdef _WIN32
+  EXPECT_EQ(gamelink::actions::allowed_actions({"GameLink - Apple TV", "uuid-1"}), "status,sleep");
+#endif
+
+  const auto removed = client->request("POST", "/gamelink-permissions-test", R"({"client":"Old iPad","remove":true})", authenticated_json_headers());
+  ASSERT_EQ(removed->status_code, "200 OK");
+  EXPECT_EQ(nlohmann::json::parse(removed->content.string()).at("clients").dump(), R"({"GameLink - Apple TV":["status","sleep"]})");
+
+  const auto unknown = client->request("POST", "/gamelink-permissions-test", R"({"client":"x","permissions":["reboot"]})", authenticated_json_headers());
+  ASSERT_EQ(unknown->status_code, "400 Bad Request");
+  EXPECT_TRUE(unknown->content.string().contains("Unknown permission: reboot"));
+
+  {
+    std::ofstream {file, std::ios::trunc} << "{ broken";
+  }
+  const auto invalid = client->request("POST", "/gamelink-permissions-test", R"({"permissions":["status"]})", authenticated_json_headers());
+  ASSERT_EQ(invalid->status_code, "400 Bad Request");
+  EXPECT_TRUE(invalid->content.string().contains("is not valid; fix or delete it by hand first"));
+
+  auto plain_headers = authenticated_json_headers();
+  plain_headers.erase("Content-Type");
+  plain_headers.emplace("Content-Type", "text/plain");
+  const auto wrong_type = client->request("POST", "/gamelink-permissions-test", R"({"permissions":[]})", plain_headers);
+  EXPECT_EQ(wrong_type->status_code, "400 Bad Request");
+
+  guard.reset();
+  gamelink::actions::config = original;
 }
 
 TEST_F(ConfigHttpTest, PortalTokenResetSucceedsWhenTokenDoesNotExist) {

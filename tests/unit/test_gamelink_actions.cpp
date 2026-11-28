@@ -363,10 +363,65 @@ namespace {
   })";
 }  // namespace
 
-TEST(GameLinkActionsConfigTest, DefaultsKeepTheApiOff) {
+TEST(GameLinkActionsConfigTest, ValueInitialisedOptionsKeepTheApiOff) {
   const actions::config_t options;
   EXPECT_FALSE(options.enabled);
   EXPECT_EQ(options.quit_timeout, 10s);
+}
+
+TEST(GameLinkActionsConfigTest, HostDefaultsTurnTheApiOnWhereItIsSupported) {
+  constexpr auto &options = actions::defaults;
+#ifdef _WIN32
+  EXPECT_TRUE(options.enabled);
+#else
+  EXPECT_FALSE(options.enabled);
+#endif
+  EXPECT_EQ(options.quit_timeout, 10s);
+  EXPECT_EQ(actions::permissions_file_name, "gamelink_permissions.json");
+}
+
+TEST(GameLinkActionsConfigTest, MissingOptionsKeepTheDefaultsAndDisabledTurnsTheApiOff) {
+  auto missing = config::parse_config("encoder = nvenc\n");
+  auto options = actions::defaults;
+  actions::apply_config(missing, options);
+  EXPECT_EQ(options.enabled, actions::defaults.enabled);
+
+  auto disabled = config::parse_config("gamelink_actions = disabled\n");
+  actions::apply_config(disabled, options);
+  EXPECT_FALSE(options.enabled);
+  EXPECT_TRUE(disabled.empty());
+}
+
+TEST_F(GameLinkActionsTest, TheApiOnWithoutPermissionsAllowsNothing) {
+  auto service = make_service({true, 10s});
+  EXPECT_EQ(service->permissions(apple_tv_), 0u);
+  for (const auto *name : {"sleep", "cancel_sleep", "quit_game", "focus_steam", "close_window"}) {
+    EXPECT_EQ(service->action(apple_tv_, std::string {name}).status_code, 403) << name;
+  }
+  EXPECT_EQ(service->status(apple_tv_, {}).status_code, 403);
+  EXPECT_EQ(service->steam_library(apple_tv_).status_code, 403);
+  EXPECT_EQ(service->steam_launch(apple_tv_, "1"s, false).status_code, 403);
+
+  write_permissions(R"({"clients": {}, "default": []})");
+  EXPECT_EQ(service->permissions(apple_tv_), 0u);
+  EXPECT_EQ(service->status(apple_tv_, {}).status_code, 403);
+  EXPECT_EQ(desktop_->big_picture, 0);
+  EXPECT_EQ(sleep_->requests, 0);
+}
+
+TEST_F(GameLinkActionsTest, ReloadPermissionsRereadsAFileThatLooksUnchanged) {
+  write_permissions(R"({"clients": {"GameLink - Apple TV": ["close_window"]}})");
+  auto service = make_service();
+  EXPECT_EQ(service->permissions_file(), permissions_file_);
+  EXPECT_EQ(service->permissions(apple_tv_), actions::bit(actions::action_e::close_window));
+
+  // Same size and the same modification time: only the explicit reload notices the change.
+  const auto time = std::filesystem::last_write_time(permissions_file_);
+  write_permissions(R"({"clients": {"GameLink - Apple TV": ["steam_launch"]}})");
+  std::filesystem::last_write_time(permissions_file_, time);
+  EXPECT_EQ(service->permissions(apple_tv_), actions::bit(actions::action_e::close_window));
+  service->reload_permissions();
+  EXPECT_EQ(service->permissions(apple_tv_), actions::bit(actions::action_e::steam_launch));
 }
 
 TEST(GameLinkActionsConfigTest, ParsesAndConsumesItsOptions) {
@@ -914,6 +969,33 @@ TEST(GameLinkActionsResponseTest, ErrorsCarryTheStatusCodeAndMessage) {
   EXPECT_EQ(answer.status_code, 403);
   EXPECT_NE(answer.body.find("status_code=\"403\""), std::string::npos);
   EXPECT_NE(answer.body.find("status_message=\"nope\""), std::string::npos);
+}
+
+TEST_F(GameLinkActionsTest, GlobalPermissionsPathAndReloadFollowInit) {
+  const auto original = actions::config;
+  EXPECT_EQ(actions::permissions_path(), platf::appdata() / actions::permissions_file_name);
+  actions::reload_permissions();  // No service yet: nothing to do.
+
+  actions::config = {true, 10s};
+  {
+    auto guard = actions::init(permissions_file_);
+    EXPECT_EQ(actions::permissions_path(), permissions_file_);
+    write_permissions(R"({"clients": {"GameLink - Apple TV": ["close_window"]}})");
+    const auto before = actions::allowed_actions(apple_tv_);
+    const auto time = std::filesystem::last_write_time(permissions_file_);
+    write_permissions(R"({"clients": {"GameLink - Apple TV": ["steam_launch"]}})");
+    std::filesystem::last_write_time(permissions_file_, time);
+    actions::reload_permissions();
+#ifdef _WIN32
+    EXPECT_EQ(before, "close_window");
+    EXPECT_EQ(actions::allowed_actions(apple_tv_), "steam_launch");
+#else
+    EXPECT_EQ(before, "");
+    EXPECT_EQ(actions::allowed_actions(apple_tv_), "");
+#endif
+  }
+  EXPECT_EQ(actions::permissions_path(), platf::appdata() / actions::permissions_file_name);
+  actions::config = original;
 }
 
 TEST_F(GameLinkActionsTest, GlobalFunctionsNeedInitAndFollowTheConfig) {

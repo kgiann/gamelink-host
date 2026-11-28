@@ -24,6 +24,7 @@
 // local includes
 #include <src/config.h>
 #include <src/display_device.h>
+#include <src/gamelink/actions.h>
 #include <src/gamelink/stream_shell.h>
 #include <src/gamelink/virtual_display.h>
 #include <src/rtsp.h>
@@ -390,7 +391,9 @@ TEST_F(GameLinkVirtualDisplayTest, StartupRemovesADisplayLeftByACrashAfterTheDea
 TEST(GameLinkVirtualDisplayFeaturesTest, AdvertisedWhenEnabledOnASupportedPlatform) {
   const auto saved_shell = gamelink::shell::config;
   const auto saved = vd::config;
+  const auto saved_actions = gamelink::actions::config;
   gamelink::shell::config = {};
+  gamelink::actions::config = {};
   vd::config.enabled = true;
   EXPECT_EQ(gamelink::shell::features(), gamelink::shell::platform_supported() ? "virtual_display"s : ""s);
   gamelink::shell::config.hide_cursor = true;
@@ -399,6 +402,7 @@ TEST(GameLinkVirtualDisplayFeaturesTest, AdvertisedWhenEnabledOnASupportedPlatfo
   EXPECT_EQ(gamelink::shell::features(), "cursor"s);
   gamelink::shell::config = saved_shell;
   vd::config = saved;
+  gamelink::actions::config = saved_actions;
 }
 
 namespace {

@@ -306,7 +306,7 @@ int main(int argc, char *argv[]) {
   // GameLink: restores a taskbar left hidden by a crash, then applies the stream shell around streams.
   auto gamelink_shell_deinit_guard = gamelink::shell::init(platf::appdata() / "gamelink_shell.state");
   // GameLink: the host actions API; per-client permissions in gamelink_permissions.json.
-  auto gamelink_actions_deinit_guard = gamelink::actions::init(platf::appdata() / "gamelink_permissions.json");
+  auto gamelink_actions_deinit_guard = gamelink::actions::init(platf::appdata() / gamelink::actions::permissions_file_name);
 
 #ifdef _WIN32
   // Modify relevant NVIDIA control panel settings if the system has corresponding gpu

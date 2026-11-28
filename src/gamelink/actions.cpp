@@ -29,7 +29,7 @@
 using namespace std::literals;
 
 namespace gamelink::actions {
-  config_t config;
+  config_t config = defaults;
 
   namespace {
     /**
@@ -343,6 +343,15 @@ namespace gamelink::actions {
     std::lock_guard lock {mutex_};
     reload_if_changed();
     return lookup(table_, client);
+  }
+
+  void permission_store_t::invalidate() {
+    std::lock_guard lock {mutex_};
+    loaded_time_.reset();
+  }
+
+  const std::filesystem::path &permission_store_t::file() const {
+    return file_;
   }
 
   void permission_store_t::reload_if_changed() {
@@ -764,6 +773,14 @@ namespace gamelink::actions {
     return enabled() ? permissions_.permissions(client) : 0;
   }
 
+  const std::filesystem::path &service_t::permissions_file() const {
+    return permissions_.file();
+  }
+
+  void service_t::reload_permissions() {
+    permissions_.invalidate();
+  }
+
   bool service_t::allowed(const client_t &client, action_e action, response_t &error) {
     if (!options_.enabled) {
       error = error_response(404, "GameLink actions are disabled"sv);
@@ -1119,6 +1136,19 @@ namespace gamelink::actions {
   std::string allowed_actions(const client_t &client) {
     auto service = current();
     return service ? permission_list(service->permissions(client)) : std::string {};
+  }
+
+  std::filesystem::path permissions_path() {
+    if (auto service = current()) {
+      return service->permissions_file();
+    }
+    return platf::appdata() / permissions_file_name;
+  }
+
+  void reload_permissions() {
+    if (auto service = current()) {
+      service->reload_permissions();
+    }
   }
 
   response_t handle_status(const client_t &client, const std::vector<std::string> &stream_clients) {
