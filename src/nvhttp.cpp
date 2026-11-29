@@ -32,6 +32,7 @@
 #include "gamelink/stream_shell.h"
 #include "globals.h"
 #include "httpcommon.h"
+#include "input.h"
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
@@ -1392,6 +1393,7 @@ namespace nvhttp {
         BOOST_LOG(info) << "GameLink pads: "sv << client.name << " has no controllers"sv;
       }
       gamelink::pad::identities().set(cert, std::move(*table));
+      input::gamelink_pads_changed(cert);
       answer = gamelink::actions::error_response(200, "OK"sv);
     }
     response->write(answer.body);

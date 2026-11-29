@@ -56,6 +56,17 @@ namespace input {
   void terminate_gamepads();
 
   /**
+   * @brief GameLink: a client sent a new pad table; re-create any of its pads whose controller identity changed.
+   *
+   * Normally the table comes before the controllers and changes nothing. A pad made before the table arrived, or
+   * for another controller, is freed and made again with the identity the table now gives (its own Bluetooth
+   * address). Does nothing unless `gamepad_driver` is `gamelink`.
+   *
+   * @param session_id Stable paired-client identity used by alloc().
+   */
+  void gamelink_pads_changed(std::string_view session_id);
+
+  /**
    * @brief Destroy virtual gamepads retained for one paired client.
    *
    * @param session_id Stable paired-client identity used by alloc().
@@ -133,6 +144,15 @@ namespace input {
      * @return Assigned global gamepad slot, or -1 when unallocated.
      */
     int gamepad_id(const std::shared_ptr<input_t> &input, std::uint8_t client_index);
+
+    /**
+     * @brief Return the GameLink identity a test controller's gamepad was created with.
+     *
+     * @param input Retained input state.
+     * @param client_index Client-relative controller index.
+     * @return The identity, or nothing if none or the controller has no gamepad.
+     */
+    std::optional<gamelink::pad::identity_t> gamepad_identity(const std::shared_ptr<input_t> &input, std::uint8_t client_index);
 
     /**
      * @brief Install a callback called just before dispatching a queued input packet in a test.

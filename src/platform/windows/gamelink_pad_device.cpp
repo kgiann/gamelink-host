@@ -274,6 +274,26 @@ namespace gamelink::pad::win {
     return static_cast<DWORD>(status);
   }
 
+  DWORD set_node_friendly_name(unsigned slot, const std::wstring &name) {
+    device_info_set_t set {SetupDiCreateDeviceInfoList(nullptr, nullptr)};
+    if (set.set == INVALID_HANDLE_VALUE) {
+      return GetLastError();
+    }
+    SP_DEVINFO_DATA data {};
+    data.cbSize = sizeof(data);
+    if (!SetupDiOpenDeviceInfoW(set.set, instance_id(slot).c_str(), nullptr, 0, &data)) {
+      return GetLastError();
+    }
+    const auto *bytes = name.empty() ? nullptr : reinterpret_cast<const BYTE *>(name.c_str());
+    const auto size = name.empty() ? 0 : static_cast<DWORD>((name.size() + 1) * sizeof(wchar_t));
+    if (!SetupDiSetDeviceRegistryPropertyW(set.set, &data, SPDRP_FRIENDLYNAME, bytes, size)) {
+      const DWORD error = GetLastError();
+      // Removing a name that is not there.
+      return name.empty() && error == ERROR_INVALID_DATA ? ERROR_SUCCESS : error;
+    }
+    return ERROR_SUCCESS;
+  }
+
   std::optional<std::wstring> hid_path(unsigned slot) {
     GUID hid_guid;
     HidD_GetHidGuid(&hid_guid);

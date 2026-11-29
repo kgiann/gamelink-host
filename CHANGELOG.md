@@ -11,7 +11,8 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 - New `GET /gamelink/pads` takes the client's controller table (id, name, type, address) per stream
   (`src/gamelink/pad_identity.*`). Each pad gets the controller's real address (else one hashed from its id), written
   to the node's `Device Parameters\GameLinkAddress` before enabling; the driver reports it as serial, Switch Pro
-  device info and DualSense pairing address. The client's name goes into Steam's `preferences_<id>.vdf`.
+  device info and DualSense pairing address. The client's name goes into Steam's `preferences_<id>.vdf` and the
+  node's Windows name; a late table re-creates a pad it names differently (`input::gamelink_pads_changed`).
 - Unit tests for the table, address choice, vdf edit and backend, run on g1. Streaming from the Apple TV, Steam
   filed the pads as `NSP021a2b3c4d5e` and `NSP026f7a8b9cad` and Big Picture showed "8BitDo" and "GameSir" at once.
 

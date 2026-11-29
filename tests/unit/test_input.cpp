@@ -537,6 +537,38 @@ TEST_F(InputGamepadSessionTest, ForgetsTheGameLinkPadTableWhenTheSessionEnds) {
   EXPECT_FALSE(identities.find(session_id, 0));
 }
 
+TEST_F(InputGamepadSessionTest, RecreatesAGamepadWhenALateGameLinkTableNamesIt) {
+  const std::string session_id = "gamelink-late-table-client";
+  const auto driver = config::input.gamepad_driver;
+  auto input = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);
+  const platf::gamepad_arrival_t metadata {LI_CTYPE_XBOX, 0, 0};
+  ASSERT_GE(input::testing::alloc_gamepad(input, 0, metadata), 0);
+  EXPECT_FALSE(input::testing::gamepad_identity(input, 0));
+  const auto devices = runtime().active_device_count();
+
+  // Other drivers keep their controllers.
+  config::input.gamepad_driver = std::string {config::GAMEPAD_DRIVER_VIGEMBUS};
+  gamelink::pad::identities().set(session_id, {{0, {"F131DA1F", "8BitDo", LI_CTYPE_XBOX, std::nullopt}}});
+  input::gamelink_pads_changed(session_id);
+  EXPECT_FALSE(input::testing::gamepad_identity(input, 0));
+
+  config::input.gamepad_driver = std::string {config::GAMEPAD_DRIVER_GAMELINK};
+  input::gamelink_pads_changed("no-such-session");
+  input::gamelink_pads_changed(session_id);
+  ASSERT_TRUE(input::testing::gamepad_identity(input, 0));
+  EXPECT_EQ(input::testing::gamepad_identity(input, 0)->name, "8BitDo");
+  EXPECT_GE(input::testing::gamepad_id(input, 0), 0);
+  EXPECT_EQ(runtime().active_device_count(), devices);
+
+  // The same table again changes nothing.
+  const auto id = input::testing::gamepad_id(input, 0);
+  input::gamelink_pads_changed(session_id);
+  EXPECT_EQ(input::testing::gamepad_id(input, 0), id);
+
+  config::input.gamepad_driver = driver;
+  input::terminate_gamepads(session_id);
+}
+
 TEST_F(InputGamepadSessionTest, KeepsAReconnectedClientsGamepadsWhenItsStaleStreamStops) {
   const std::string session_id = "killed-and-relaunched-client";
   auto stale = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);

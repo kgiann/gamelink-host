@@ -8,7 +8,11 @@
 
 // standard includes
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,12 +61,13 @@ namespace {
   constexpr pad::address_t gamesir {0x02, 0x6F, 0x7A, 0x8B, 0x9C, 0xAD};  ///< A GameSir.
 
   /// A Steam controller preferences file as Steam writes it (shortened).
-  constexpr std::string_view steam_preferences = "\"ControllerPersonalization\"\n"
-                                                 "{\n"
-                                                 "\t\"name\"\t\t\"Nintendo Switch Pro Controller\"\n"
-                                                 "\t\"guide_brightness\"\t\t\"1\"\n"
-                                                 "\t\"color_red\"\t\t\"0\"\n"
-                                                 "}\n";
+  constexpr std::string_view steam_preferences =
+    "\"ControllerPersonalization\"\n"
+    "{\n"
+    "\t\"name\"\t\t\"Nintendo Switch Pro Controller\"\n"
+    "\t\"guide_brightness\"\t\t\"1\"\n"
+    "\t\"color_red\"\t\t\"0\"\n"
+    "}\n";
 }  // namespace
 
 /**
@@ -241,12 +246,13 @@ TEST(GameLinkPadIdentity, SteamControllerIds) {
 TEST(GameLinkPadIdentity, SetsSteamNameKeepingTheRest) {
   const auto edit = pad::set_steam_controller_name(steam_preferences, "8BitDo");
   ASSERT_EQ(edit.result, pad::name_edit_t::result_e::changed);
-  EXPECT_EQ(edit.text, "\"ControllerPersonalization\"\n"
-                       "{\n"
-                       "\t\"name\"\t\t\"8BitDo\"\n"
-                       "\t\"guide_brightness\"\t\t\"1\"\n"
-                       "\t\"color_red\"\t\t\"0\"\n"
-                       "}\n");
+  EXPECT_EQ(edit.text,
+            "\"ControllerPersonalization\"\n"
+            "{\n"
+            "\t\"name\"\t\t\"8BitDo\"\n"
+            "\t\"guide_brightness\"\t\t\"1\"\n"
+            "\t\"color_red\"\t\t\"0\"\n"
+            "}\n");
   EXPECT_EQ(pad::set_steam_controller_name(edit.text, "8BitDo").result, pad::name_edit_t::result_e::unchanged);
 }
 
@@ -270,13 +276,14 @@ TEST(GameLinkPadIdentity, AddsSteamName) {
  *        comments, conditions, escapes and bare words are read as Steam reads them.
  */
 TEST(GameLinkPadIdentity, SteamNameOnlyAtTopLevel) {
-  const auto text = "// written by Steam\n"
-                    "ControllerPersonalization\n"
-                    "{\n"
-                    "\t\"nested\" { \"name\" \"inner\" { \"deeper\" \"1\" } }\n"
-                    "\t\"username\"\t\"x\" [$WIN32]\n"
-                    "\t\"NAME\"\t\t\"Old \\\"quoted\\\" \\\\ \\n name\"\n"
-                    "}\n"s;
+  const auto text =
+    "// written by Steam\n"
+    "ControllerPersonalization\n"
+    "{\n"
+    "\t\"nested\" { \"name\" \"inner\" { \"deeper\" \"1\" } }\n"
+    "\t\"username\"\t\"x\" [$WIN32]\n"
+    "\t\"NAME\"\t\t\"Old \\\"quoted\\\" \\\\ \\n name\"\n"
+    "}\n"s;
   const auto edit = pad::set_steam_controller_name(text, "New");
   ASSERT_EQ(edit.result, pad::name_edit_t::result_e::changed);
   EXPECT_NE(edit.text.find("\"name\" \"inner\""), std::string::npos);
@@ -355,4 +362,96 @@ TEST(GameLinkPadIdentity, PadsReportTheirAddress) {
   ASSERT_TRUE(pairing);
   EXPECT_EQ((*pairing)[1], gamesir[5]);
   EXPECT_EQ((*pairing)[6], gamesir[0]);
+}
+
+namespace {
+  /**
+   * @brief A temporary folder, removed with everything in it at the end of the test.
+   */
+  struct temp_folder_t {
+    std::filesystem::path path = std::filesystem::temp_directory_path() / ("gamelink-pad-identity-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));  ///< The folder.
+
+    temp_folder_t() {
+      std::filesystem::create_directories(path);
+    }
+
+    ~temp_folder_t() {
+      std::error_code ec;
+      std::filesystem::remove_all(path, ec);
+    }
+
+    temp_folder_t(const temp_folder_t &) = delete;
+    temp_folder_t &operator=(const temp_folder_t &) = delete;
+  };
+
+  /**
+   * @brief Read a whole file.
+   * @param file The file.
+   * @return Its contents.
+   */
+  std::string read_file(const std::filesystem::path &file) {
+    std::ifstream in {file, std::ios::binary};
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+  }
+
+  /**
+   * @brief Write a whole file.
+   * @param file The file.
+   * @param text Its contents.
+   */
+  void write_file(const std::filesystem::path &file, std::string_view text) {
+    std::ofstream out {file, std::ios::binary | std::ios::trunc};
+    out << text;
+  }
+}  // namespace
+
+/**
+ * @brief Steam's controller folder: the active user's, else the only account's, else none.
+ */
+TEST(GameLinkPadIdentity, FindsSteamControllerFolder) {
+  temp_folder_t steam;
+  const auto configs = steam.path / "steamapps" / "common" / "Steam Controller Configs";
+  EXPECT_EQ(pad::steam_controller_config_folder({}, 0), std::filesystem::path {});
+  EXPECT_EQ(pad::steam_controller_config_folder(steam.path, 0), std::filesystem::path {});
+
+  std::filesystem::create_directories(configs / "1927200940" / "config");
+  std::filesystem::create_directories(configs / "notanaccount" / "config");
+  std::filesystem::create_directories(configs / "42");  // No config folder.
+  EXPECT_EQ(pad::steam_controller_config_folder(steam.path, 0), configs / "1927200940" / "config");
+  EXPECT_EQ(pad::steam_controller_config_folder(steam.path, 7), configs / "1927200940" / "config");
+
+  std::filesystem::create_directories(configs / "555" / "config");
+  EXPECT_EQ(pad::steam_controller_config_folder(steam.path, 0), std::filesystem::path {});
+  EXPECT_EQ(pad::steam_controller_config_folder(steam.path, 555), configs / "555" / "config");
+}
+
+/**
+ * @brief The name goes into the controller's file, keeping the rest; a missing file is created; Xbox pads and
+ *        foreign files are left alone.
+ */
+TEST(GameLinkPadIdentity, WritesSteamControllerName) {
+  temp_folder_t folder;
+  const auto file = folder.path / "preferences_NSP021a2b3c4d5e.vdf";
+  write_file(file, steam_preferences);
+  using result_e = pad::steam_name_result_e;
+  EXPECT_EQ(pad::write_steam_controller_name(folder.path, pad::kind_e::switch_pro, eightbitdo, "8BitDo"), result_e::written);
+  EXPECT_NE(read_file(file).find("\t\"name\"\t\t\"8BitDo\"\n\t\"guide_brightness\""), std::string::npos);
+  EXPECT_FALSE(std::filesystem::exists(folder.path / "preferences_NSP021a2b3c4d5e.vdf.gamelink"));
+  EXPECT_EQ(pad::write_steam_controller_name(folder.path, pad::kind_e::switch_pro, eightbitdo, "8BitDo"), result_e::unchanged);
+
+  EXPECT_EQ(pad::write_steam_controller_name(folder.path, pad::kind_e::dualsense, gamesir, "GameSir"), result_e::written);
+  EXPECT_EQ(read_file(folder.path / "preferences_DS026f7a8b9cad.vdf"), "\"ControllerPersonalization\"\n{\n\t\"name\"\t\t\"GameSir\"\n}\n");
+
+  EXPECT_EQ(pad::write_steam_controller_name(folder.path, pad::kind_e::xbox, gamesir, "GameSir"), result_e::no_id);
+
+  write_file(folder.path / "preferences_NSP026f7a8b9cad.vdf", "{ }");
+  EXPECT_EQ(pad::write_steam_controller_name(folder.path, pad::kind_e::switch_pro, gamesir, "GameSir"), result_e::invalid);
+  EXPECT_EQ(read_file(folder.path / "preferences_NSP026f7a8b9cad.vdf"), "{ }");
+
+  EXPECT_EQ(pad::write_steam_controller_name(folder.path / "missing", pad::kind_e::switch_pro, gamesir, "GameSir"), result_e::failed);
+  // A folder where the file should be cannot be read.
+  std::filesystem::create_directories(folder.path / "preferences_DS020000000001.vdf");
+  EXPECT_EQ(pad::write_steam_controller_name(folder.path, pad::kind_e::dualsense, pad::address_t {0x02, 0, 0, 0, 0, 0x01}, "x"), result_e::failed);
 }

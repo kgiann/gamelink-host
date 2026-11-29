@@ -53,6 +53,7 @@ namespace {
     std::array<std::optional<pad::address_t>, pad::node_count> started_with;  ///< Address value when the node was last enabled.
     std::array<int, pad::node_count> address_calls {};  ///< set_address() calls.
     std::vector<std::tuple<pad::kind_e, pad::address_t, std::string>> steam_names;  ///< set_steam_name() calls.
+    std::array<std::string, pad::node_count> windows_name;  ///< Windows name per node, as set_windows_name() left it.
   };
 
   /**
@@ -139,6 +140,10 @@ namespace {
       world_->address_calls[slot]++;
       world_->address[slot] = address;
       return true;
+    }
+
+    void set_windows_name(unsigned slot, const std::string &name) override {
+      world_->windows_name[slot] = name;
     }
 
     void set_steam_name(pad::kind_e kind, const pad::address_t &address, const std::string &name) override {
@@ -879,6 +884,7 @@ TEST(GameLinkPad, DeviceOpsOnMissingSlot) {
   ops->close(3);
   if (!ops->node_exists(3)) {
     EXPECT_FALSE(ops->set_address(3, std::nullopt));
+    ops->set_windows_name(3, {});  // Logs a warning; nothing to name.
   }
   // Steam files Xbox pads by model, so this returns before looking for Steam's files.
   ops->set_steam_name(pad::kind_e::xbox, pad::device_address(8), "Xbox");
@@ -900,6 +906,7 @@ TEST(GameLinkPad, NamedControllerGetsItsAddressBeforeEnable) {
   EXPECT_EQ(std::get<0>(f.world->steam_names[0]), pad::kind_e::switch_pro);
   EXPECT_EQ(std::get<1>(f.world->steam_names[0]), address);
   EXPECT_EQ(std::get<2>(f.world->steam_names[0]), "8BitDo");
+  EXPECT_EQ(f.world->windows_name[0], "8BitDo");
   f.backend->poll_once();
   EXPECT_TRUE(f.world->open[0]);
 
@@ -908,6 +915,7 @@ TEST(GameLinkPad, NamedControllerGetsItsAddressBeforeEnable) {
   f.backend->poll_once();
   EXPECT_FALSE(f.world->enabled[0]);
   EXPECT_FALSE(f.world->address[0]);
+  EXPECT_EQ(f.world->windows_name[0], "");
 }
 
 /**

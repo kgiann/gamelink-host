@@ -6,17 +6,14 @@
 #include "gamelink_pad.h"
 
 // standard includes
-#include <algorithm>
-#include <cwctype>
 #include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <vector>
 
 // local includes
 #include "src/logging.h"
 #include "src/platform/windows/gamelink_pad_device.h"
 #include "src/platform/windows/gamelink_shell.h"
+#include "src/platform/windows/utf_utils.h"
 
 using namespace std::literals;
 
@@ -89,89 +86,40 @@ namespace gamelink::pad {
         return result == ERROR_SUCCESS;
       }
 
+      void set_windows_name(unsigned slot, const std::string &name) override {
+        const DWORD result = win::set_node_friendly_name(slot, name.empty() ? std::wstring {} : L"GameLink " + utf_utils::from_utf8(name));
+        if (result != ERROR_SUCCESS) {
+          BOOST_LOG(warning) << "GameLink pad: cannot set the Windows name of slot "sv << slot << ": error "sv << result;
+        }
+      }
+
       void set_steam_name(kind_e kind, const address_t &address, const std::string &name) override {
         const auto id = steam_controller_id(kind, address);
         if (id.empty()) {
           return;
         }
-        const auto folder = steam_controller_config_folder();
+        const auto folder = steam_controller_config_folder(std::filesystem::path {shell::windows::desktop::steam_path()}, shell::windows::desktop::steam_active_user());
         if (folder.empty()) {
           BOOST_LOG(info) << "GameLink pad: no Steam controller settings folder; Steam's name for "sv << id << " stays as it is"sv;
           return;
         }
-        const auto file = folder / ("preferences_" + id + ".vdf");
-        std::string text;
-        std::error_code ec;
-        if (std::filesystem::exists(file, ec)) {
-          std::ifstream in {file, std::ios::binary};
-          std::ostringstream buffer;
-          buffer << in.rdbuf();
-          if (!in) {
-            BOOST_LOG(warning) << "GameLink pad: cannot read "sv << file.string();
-            return;
-          }
-          text = buffer.str();
+        switch (write_steam_controller_name(folder, kind, address, name)) {
+          case steam_name_result_e::written:
+            BOOST_LOG(info) << "GameLink pad: Steam's name for "sv << id << " is now \""sv << name << '"';
+            break;
+          case steam_name_result_e::invalid:
+            BOOST_LOG(warning) << "GameLink pad: Steam's preferences_"sv << id << ".vdf is not a controller preferences file; not naming it"sv;
+            break;
+          case steam_name_result_e::failed:
+            BOOST_LOG(warning) << "GameLink pad: cannot write Steam's preferences_"sv << id << ".vdf in "sv << folder.string();
+            break;
+          case steam_name_result_e::unchanged:
+          case steam_name_result_e::no_id:
+            break;
         }
-        const auto edit = set_steam_controller_name(text, name);
-        if (edit.result == name_edit_t::result_e::invalid) {
-          BOOST_LOG(warning) << "GameLink pad: "sv << file.string() << " is not a controller preferences file; not naming "sv << id;
-          return;
-        }
-        if (edit.result == name_edit_t::result_e::unchanged) {
-          return;
-        }
-        // Write a new file, then replace the old one, so Steam never reads half a file.
-        auto temporary = file;
-        temporary += ".gamelink";
-        {
-          std::ofstream out {temporary, std::ios::binary | std::ios::trunc};
-          out << edit.text;
-          if (!out) {
-            BOOST_LOG(warning) << "GameLink pad: cannot write "sv << temporary.string();
-            return;
-          }
-        }
-        std::filesystem::rename(temporary, file, ec);
-        if (ec) {
-          BOOST_LOG(warning) << "GameLink pad: cannot replace "sv << file.string() << ": "sv << ec.message();
-          std::filesystem::remove(temporary, ec);
-          return;
-        }
-        BOOST_LOG(info) << "GameLink pad: Steam's name for "sv << id << " is now \""sv << name << '"';
       }
 
     private:
-      /**
-       * @brief The console user's Steam controller settings folder,
-       *        `<Steam>\steamapps\common\Steam Controller Configs\<account>\config`.
-       * @details The account is Steam's active user, else the only account folder there is.
-       * @return The folder, or an empty path if there is none or several and no active user.
-       */
-      static std::filesystem::path steam_controller_config_folder() {
-        const auto steam = shell::windows::desktop::steam_path();
-        if (steam.empty()) {
-          return {};
-        }
-        const auto configs = std::filesystem::path {steam} / "steamapps" / "common" / "Steam Controller Configs";
-        std::error_code ec;
-        if (const auto user = shell::windows::desktop::steam_active_user(); user != 0) {
-          if (auto folder = configs / std::to_string(user) / "config"; std::filesystem::is_directory(folder, ec)) {
-            return folder;
-          }
-        }
-        std::vector<std::filesystem::path> accounts;
-        for (const auto &entry : std::filesystem::directory_iterator {configs, ec}) {
-          const auto name = entry.path().filename().wstring();
-          if (!name.empty() && std::ranges::all_of(name, [](wchar_t c) {
-                return std::iswdigit(c) != 0;
-              }) &&
-              std::filesystem::is_directory(entry.path() / "config", ec)) {
-            accounts.push_back(entry.path() / "config");
-          }
-        }
-        return accounts.size() == 1 ? accounts.front() : std::filesystem::path {};
-      }
-
       std::array<win::hid_handle_t, backend_t::slot_count> handles_;
       std::array<DWORD, backend_t::slot_count> last_error_ {};  ///< Last set_enabled() result per slot.
     };
@@ -582,6 +530,7 @@ namespace gamelink::pad {
             const auto &address = work[slot].address;
             // The driver reads the address when the node starts, and Steam reads the name when the pad appears.
             ops_->set_address(slot, address.source == address_source_e::node ? std::nullopt : std::optional {address.address});
+            ops_->set_windows_name(slot, work[slot].name);
             if (!work[slot].name.empty() && address.source != address_source_e::node) {
               ops_->set_steam_name(kind_of_node(slot), address.address, work[slot].name);
             }
@@ -598,6 +547,7 @@ namespace gamelink::pad {
           done[slot] = ops_->set_enabled(slot, false);
           if (done[slot]) {
             ops_->set_address(slot, std::nullopt);
+            ops_->set_windows_name(slot, {});
           }
           break;
         case action_e::none:

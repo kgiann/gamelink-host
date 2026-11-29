@@ -104,6 +104,13 @@ namespace gamelink::pad {
     virtual bool set_address(unsigned slot, const std::optional<address_t> &address) = 0;
 
     /**
+     * @brief Set the name Windows shows for a slot's node (Device Manager).
+     * @param slot The slot.
+     * @param name The controller's name; empty for the default name.
+     */
+    virtual void set_windows_name(unsigned slot, const std::string &name) = 0;
+
+    /**
      * @brief Set the name Steam shows for a controller (`"name"` in its Steam preferences file).
      * @param kind The pad's kind; Steam files Switch Pro and DualSense pads by address, Xbox pads by model.
      * @param address The pad's address.

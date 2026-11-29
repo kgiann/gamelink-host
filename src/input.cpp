@@ -260,6 +260,8 @@ namespace input {
 
     int id {-1};  ///< Global gamepad slot assigned to this client controller, or -1 when unassigned.
 
+    platf::gamepad_arrival_t arrival {};  ///< What the controller was created with, GameLink identity included.
+
     // When emulating the HOME button, we may need to artificially release the back button.
     // Afterwards, the gamepad state on sunshine won't match the state on Moonlight.
     // To prevent Sunshine from sending erroneous input data to the active application,
@@ -1431,6 +1433,7 @@ namespace input {
     }
 
     gamepad.id = id;
+    gamepad.arrival = identified;
     return id;
   }
 
@@ -2475,6 +2478,42 @@ namespace input {
     }
   }
 
+  void gamelink_pads_changed(const std::string_view session_id) {
+    if (config::input.gamepad_driver != config::GAMEPAD_DRIVER_GAMELINK) {
+      // Only GameLink pads take the identity; other drivers would only see their controllers drop and come back.
+      return;
+    }
+    std::shared_ptr<input_t> input;
+    {
+      auto &state = retained_input_state();
+      std::lock_guard lock {state.mutex};
+      const auto iter = state.inputs.find(session_id);
+      if (iter == state.inputs.end()) {
+        return;
+      }
+      input = iter->second;
+    }
+    dispatch_input_task([input = std::move(input)]() mutable {
+      for (std::size_t index = 0; index < input->gamepads.size(); ++index) {
+        auto &gamepad = input->gamepads[index];
+        if (gamepad.id < 0) {
+          continue;
+        }
+        const auto identity = gamelink::pad::identities().find(input->session_id, static_cast<std::uint8_t>(index));
+        if (identity == gamepad.arrival.gamelink_identity) {
+          continue;
+        }
+        // The client named this controller after its pad was made (or named another one): make the pad again,
+        // with the controller's own address, as when it is unplugged and plugged back in.
+        BOOST_LOG(info) << "GameLink pads: controller "sv << index << " is now \""sv << (identity ? identity->name : ""s) << "\"; recreating its pad"sv;
+        auto arrival = gamepad.arrival;
+        ::input::free_gamepad(platf_input, gamepad.id);
+        gamepad.id = -1;
+        static_cast<void>(alloc_gamepad(input, static_cast<int>(index), arrival));
+      }
+    });
+  }
+
   void terminate_gamepads(const std::string_view session_id) {
     std::shared_ptr<input_t> input;
     {
@@ -2609,6 +2648,13 @@ namespace input {
         return -1;
       }
       return input->gamepads[client_index].id;
+    }
+
+    std::optional<gamelink::pad::identity_t> gamepad_identity(const std::shared_ptr<input_t> &input, std::uint8_t client_index) {
+      if (!input || client_index >= input->gamepads.size() || input->gamepads[client_index].id < 0) {
+        return std::nullopt;
+      }
+      return input->gamepads[client_index].arrival.gamelink_identity;
     }
 
     void set_input_packet_hook(std::function<void(std::uint32_t)> hook) {

@@ -8,6 +8,8 @@
 // standard includes
 #include <algorithm>
 #include <cctype>
+#include <fstream>
+#include <sstream>
 
 // lib includes
 #include <nlohmann/json.hpp>
@@ -159,7 +161,8 @@ namespace gamelink::pad {
             }
             if (d == '\\' && pos_ < text_.size()) {
               const char e = text_[pos_++];
-              token.value.push_back(e == 'n' ? '\n' : e == 't' ? '\t' : e);
+              token.value.push_back(e == 'n' ? '\n' : e == 't' ? '\t' :
+                                                                 e);
             } else {
               token.value.push_back(d);
             }
@@ -461,6 +464,71 @@ namespace gamelink::pad {
       out.insert(open.end, "\n\t\"name\"\t\t" + quoted);
     }
     return {name_edit_t::result_e::changed, std::move(out)};
+  }
+
+  std::filesystem::path steam_controller_config_folder(const std::filesystem::path &steam_root, std::uint32_t active_user) {
+    if (steam_root.empty()) {
+      return {};
+    }
+    const auto configs = steam_root / "steamapps" / "common" / "Steam Controller Configs";
+    std::error_code ec;
+    if (active_user != 0) {
+      if (auto folder = configs / std::to_string(active_user) / "config"; std::filesystem::is_directory(folder, ec)) {
+        return folder;
+      }
+    }
+    std::vector<std::filesystem::path> accounts;
+    for (const auto &entry : std::filesystem::directory_iterator {configs, ec}) {
+      const auto name = entry.path().filename().string();
+      if (!name.empty() && std::ranges::all_of(name, [](char c) {
+            return c >= '0' && c <= '9';
+          }) &&
+          std::filesystem::is_directory(entry.path() / "config", ec)) {
+        accounts.push_back(entry.path() / "config");
+      }
+    }
+    return accounts.size() == 1 ? accounts.front() : std::filesystem::path {};
+  }
+
+  steam_name_result_e write_steam_controller_name(const std::filesystem::path &folder, kind_e kind, const address_t &address, std::string_view name) {
+    const auto id = steam_controller_id(kind, address);
+    if (id.empty()) {
+      return steam_name_result_e::no_id;
+    }
+    const auto file = folder / ("preferences_" + id + ".vdf");
+    std::string text;
+    std::error_code ec;
+    if (std::filesystem::exists(file, ec)) {
+      std::ifstream in {file, std::ios::binary};
+      std::ostringstream buffer;
+      buffer << in.rdbuf();
+      if (!in) {
+        return steam_name_result_e::failed;
+      }
+      text = buffer.str();
+    }
+    const auto edit = set_steam_controller_name(text, name);
+    if (edit.result == name_edit_t::result_e::invalid) {
+      return steam_name_result_e::invalid;
+    }
+    if (edit.result == name_edit_t::result_e::unchanged) {
+      return steam_name_result_e::unchanged;
+    }
+    auto temporary = file;
+    temporary += ".gamelink";
+    {
+      std::ofstream out {temporary, std::ios::binary | std::ios::trunc};
+      out << edit.text;
+      if (!out) {
+        return steam_name_result_e::failed;
+      }
+    }
+    std::filesystem::rename(temporary, file, ec);
+    if (ec) {
+      std::filesystem::remove(temporary, ec);
+      return steam_name_result_e::failed;
+    }
+    return steam_name_result_e::written;
   }
 
   void identity_store_t::set(const std::string &session, identity_table_t table) {

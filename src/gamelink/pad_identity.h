@@ -15,6 +15,7 @@
 // standard includes
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -170,6 +171,38 @@ namespace gamelink::pad {
    * @return The edit.
    */
   name_edit_t set_steam_controller_name(std::string_view text, std::string_view name);
+
+  /**
+   * @brief Steam's controller settings folder for an account,
+   *        `<Steam>/steamapps/common/Steam Controller Configs/<account>/config`.
+   * @param steam_root The Steam folder.
+   * @param active_user The account logged in to Steam, 0 if not known.
+   * @return The active user's folder if it exists, else the only account folder there is, else an empty path.
+   */
+  std::filesystem::path steam_controller_config_folder(const std::filesystem::path &steam_root, std::uint32_t active_user);
+
+  /**
+   * @brief What `write_steam_controller_name` did.
+   */
+  enum class steam_name_result_e {
+    written,  ///< The file now has the name.
+    unchanged,  ///< The file already had it.
+    no_id,  ///< The pad kind is filed by model (Xbox); nothing to write.
+    invalid,  ///< The file is not a controller preferences file; left alone.
+    failed,  ///< The file could not be read or written.
+  };
+
+  /**
+   * @brief Set Steam's name for a controller: `"name"` in `<folder>/preferences_<id>.vdf`, keeping every other key.
+   * @details Creates the file if it does not exist. Writes a temporary file and renames it over the old one, so Steam
+   * never reads half a file.
+   * @param folder Steam's controller settings folder (see `steam_controller_config_folder`).
+   * @param kind The pad kind.
+   * @param address The pad's address.
+   * @param name The name, already cleaned with `clean_name`; not empty.
+   * @return What it did.
+   */
+  steam_name_result_e write_steam_controller_name(const std::filesystem::path &folder, kind_e kind, const address_t &address, std::string_view name);
 
   /**
    * @brief The pad tables of the streaming sessions, keyed by the session's input id (the client's certificate).

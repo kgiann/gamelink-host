@@ -202,7 +202,9 @@ How it works:
   has). It writes the address to `GameLinkAddress` (REG_BINARY) in the node's `Device Parameters` key before enabling
   the node, where the driver reads it in device add, and removes it when the node is turned off. A node still up
   with another address is restarted. Before enabling, it also sets `"name"` in that controller's Steam preferences
-  file to the client's name, keeping every other key, so Steam knows the 8BitDo as itself with the user's name.
+  file to the client's name, keeping every other key, so Steam knows the 8BitDo as itself with the user's name
+  (Big Picture shows it at once), and names the node "GameLink <name>" for Device Manager. A table that arrives after
+  a controller's pad was made, and names it differently, makes that pad again with the new identity.
 - A pad that has not appeared 5 s after a restart (Windows neither starts nor stops its node, as g1's node 8 did on
   2026-11-29) is left: its controller moves to the next free node, and new controllers skip that node until the
   host manages to turn it off. A reboot, or `pnputil /restart-device "ROOT\GAMELINKPAD\0008"`, frees it.

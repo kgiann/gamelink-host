@@ -120,6 +120,14 @@ namespace gamelink::pad::win {
   DWORD set_node_address(unsigned slot, const std::optional<address_t> &address);
 
   /**
+   * @brief Set the name Windows shows for a slot's node (its friendly name), as in Device Manager.
+   * @param slot The slot.
+   * @param name The name, or an empty string to remove it (Windows then shows "GameLink virtual pad").
+   * @return ERROR_SUCCESS or a Win32 error.
+   */
+  DWORD set_node_friendly_name(unsigned slot, const std::wstring &name);
+
+  /**
    * @brief Find the HID interface path of a slot's pad.
    * @param slot The slot.
    * @return The device interface path, or nothing while the pad's HID collection is not present.
