@@ -12,7 +12,16 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
   (`src/gamelink/pad_identity.*`). Each pad gets the controller's real address (else one hashed from its id), written
   to the node's `Device Parameters\GameLinkAddress` before enabling; the driver reports it as serial, Switch Pro
   device info and DualSense pairing address. The client's name goes into Steam's `preferences_<id>.vdf`.
-- Unit tests for the table, address choice, vdf edit and backend; checked on g1 (see below).
+- Unit tests for the table, address choice, vdf edit and backend, run on g1. Streaming from the Apple TV, Steam
+  filed the pads as `NSP021a2b3c4d5e` and `NSP026f7a8b9cad` and Big Picture showed "8BitDo" and "GameSir" at once.
+
+### A controller no longer waits on a pad node Windows will not start
+- g1's Xbox node 8 got stuck (enabled, never started, no HID collection), so the Siri Remote, reported as an Xbox
+  pad, had no pad, and the log said "cannot disable slot 8: error 31" every 5 to 30 s.
+- A pad that is still missing after one restart now moves to the next free node, and a node that never appeared and
+  will not turn off is skipped until a disable works (`src/platform/windows/gamelink_pad.cpp`). Those failures warn
+  once, then log at debug.
+- Backend unit tests with a fake node that will not start or stop.
 
 ### GameLink icons in place of Sunshine's
 - The host still carried Sunshine's icons: the exe and installer icon, the tray icon and its playing, pausing and

@@ -41,8 +41,11 @@ namespace gamelink::pad {
       bool set_enabled(unsigned slot, bool enabled) override {
         const DWORD result = win::set_node_enabled(slot, enabled);
         if (result != ERROR_SUCCESS) {
-          BOOST_LOG(warning) << "GameLink pad: cannot "sv << (enabled ? "enable"sv : "disable"sv) << " slot "sv << slot << ": error "sv << result;
+          // A node Windows will not switch fails the same way on every retry: warn once per error.
+          auto &level = result == last_error_[slot] ? debug : warning;
+          BOOST_LOG(level) << "GameLink pad: cannot "sv << (enabled ? "enable"sv : "disable"sv) << " slot "sv << slot << ": error "sv << result;
         }
+        last_error_[slot] = result;
         return result == ERROR_SUCCESS;
       }
 
@@ -170,6 +173,7 @@ namespace gamelink::pad {
       }
 
       std::array<win::hid_handle_t, backend_t::slot_count> handles_;
+      std::array<DWORD, backend_t::slot_count> last_error_ {};  ///< Last set_enabled() result per slot.
     };
   }  // namespace
 
@@ -255,6 +259,80 @@ namespace gamelink::pad {
     open_timeout_ = timeout;
   }
 
+  std::optional<unsigned> backend_t::free_slot_locked(kind_e wanted) {
+    // The wanted kind first, then the others, so a controller stays a GameLink pad while any node is free.
+    std::array<kind_e, kind_count> order {wanted, kind_e::dualsense, kind_e::switch_pro};
+    if (wanted == kind_e::dualsense) {
+      order = {kind_e::dualsense, kind_e::switch_pro, kind_e::xbox};
+    } else if (wanted == kind_e::switch_pro) {
+      order = {kind_e::switch_pro, kind_e::dualsense, kind_e::xbox};
+    }
+    for (const auto kind : order) {
+      for (unsigned slot = first_node(kind); slot < first_node(kind) + slots_per_kind; ++slot) {
+        // A stuck node (Windows neither starts nor stops it) would leave the controller without a pad.
+        if (!slots_[slot].active && !slots_[slot].stuck && ops_->node_exists(slot)) {
+          return slot;
+        }
+      }
+    }
+    return std::nullopt;
+  }
+
+  void backend_t::take_slot_locked(unsigned slot, int global_index, std::uint8_t client_index, platf::feedback_queue_t feedback_queue, const std::optional<identity_t> &identity) {
+    auto &s = slots_[slot];
+    const auto kind = kind_of_node(slot);
+    std::vector<address_t> in_use;
+    for (unsigned other = 0; other < slot_count; ++other) {
+      if (other != slot && slots_[other].active) {
+        in_use.push_back(slots_[other].address.address);
+      }
+    }
+    s.address = choose_address(identity, slot, in_use);
+    s.identity = identity;
+    s.name = identity ? identity->name : std::string {};
+    s.active = true;
+    s.global_index = global_index;
+    s.client_index = client_index;
+    s.feedback_queue = std::move(feedback_queue);
+    s.state = resting_state(kind);
+    s.last_feedback = feedback_t {};
+    s.timeout_logged = false;
+    s.restart_logged = false;
+    // A node still up from an earlier controller gets the full open timeout too.
+    s.enabled_at = std::chrono::steady_clock::now();
+    ++s.generation;
+    if (s.feedback_queue && kind != kind_e::xbox) {
+      s.feedback_queue->raise(platf::gamepad_feedback_msg_t::make_motion_event_state(s.client_index, LI_MOTION_TYPE_ACCEL, motion_report_rate));
+      s.feedback_queue->raise(platf::gamepad_feedback_msg_t::make_motion_event_state(s.client_index, LI_MOTION_TYPE_GYRO, motion_report_rate));
+    }
+    if (identity) {
+      BOOST_LOG(info) << "GameLink pad: slot "sv << slot << " is \""sv << s.name << "\" with address "sv << format_address(s.address.address) << " (from the "sv
+                      << address_source_name(s.address.source) << ')';
+      if (identity->address && s.address.source != address_source_e::client) {
+        BOOST_LOG(warning) << "GameLink pad: another pad already has address "sv << format_address(*identity->address) << "; slot "sv << slot << " uses its "sv
+                           << address_source_name(s.address.source) << " address"sv;
+      }
+    }
+  }
+
+  bool backend_t::move_stuck_locked(unsigned slot) {
+    auto &s = slots_[slot];
+    const auto target = free_slot_locked(kind_of_node(slot));
+    s.stuck = true;
+    if (!target) {
+      return false;
+    }
+    BOOST_LOG(warning) << "GameLink pad: slot "sv << slot << " does not come up; moving gamepad "sv << s.global_index << " to slot "sv << *target;
+    take_slot_locked(*target, s.global_index, s.client_index, std::move(s.feedback_queue), s.identity);
+    s.active = false;
+    s.global_index = -1;
+    s.feedback_queue = {};
+    s.restart = false;
+    s.disable_retry_at = {};
+    ++s.generation;
+    return true;
+  }
+
   int backend_t::alloc(const platf::gamepad_id_t &id, const platf::gamepad_arrival_t &metadata, platf::feedback_queue_t feedback_queue) {
     if (!available_) {
       return -1;
@@ -265,62 +343,22 @@ namespace gamelink::pad {
         return 0;
       }
     }
-    // The wanted kind first, then the others, so a controller stays a GameLink pad while any node is free.
     const kind_e wanted = kind_for(gamepad_profile_, metadata);
-    std::array<kind_e, kind_count> order {wanted, kind_e::dualsense, kind_e::switch_pro};
-    if (wanted == kind_e::dualsense) {
-      order = {kind_e::dualsense, kind_e::switch_pro, kind_e::xbox};
-    } else if (wanted == kind_e::switch_pro) {
-      order = {kind_e::switch_pro, kind_e::dualsense, kind_e::xbox};
+    const auto slot = free_slot_locked(wanted);
+    if (!slot) {
+      BOOST_LOG(warning) << "GameLink pad: all pad nodes are taken; gamepad "sv << id.globalIndex << " uses another driver"sv;
+      return -1;
     }
-    for (const auto kind : order) {
-      for (unsigned slot = first_node(kind); slot < first_node(kind) + slots_per_kind; ++slot) {
-        auto &s = slots_[slot];
-        if (s.active || !ops_->node_exists(slot)) {
-          continue;
-        }
-        std::vector<address_t> in_use;
-        for (unsigned other = 0; other < slot_count; ++other) {
-          if (other != slot && slots_[other].active) {
-            in_use.push_back(slots_[other].address.address);
-          }
-        }
-        s.address = choose_address(metadata.gamelink_identity, slot, in_use);
-        s.name = metadata.gamelink_identity ? metadata.gamelink_identity->name : std::string {};
-        s.active = true;
-        s.global_index = id.globalIndex;
-        s.client_index = id.clientRelativeIndex;
-        s.feedback_queue = std::move(feedback_queue);
-        s.state = resting_state(kind);
-        s.last_feedback = feedback_t {};
-        s.timeout_logged = false;
-        // A node still up from an earlier controller gets the full open timeout too.
-        s.enabled_at = std::chrono::steady_clock::now();
-        ++s.generation;
-        if (s.feedback_queue && kind != kind_e::xbox) {
-          s.feedback_queue->raise(platf::gamepad_feedback_msg_t::make_motion_event_state(s.client_index, LI_MOTION_TYPE_ACCEL, motion_report_rate));
-          s.feedback_queue->raise(platf::gamepad_feedback_msg_t::make_motion_event_state(s.client_index, LI_MOTION_TYPE_GYRO, motion_report_rate));
-        }
-        BOOST_LOG(info) << "Gamepad "sv << id.globalIndex << " will be a GameLink pad (Bluetooth "sv << kind_name(kind) << ") in slot "sv << slot
-                        << " (client type "sv << static_cast<int>(metadata.type) << ", gamepad = "sv << gamepad_profile_ << ')';
-        if (kind != wanted) {
-          BOOST_LOG(warning) << "GameLink pad: no free "sv << kind_name(wanted) << " node for gamepad "sv << id.globalIndex;
-        }
-        if (metadata.gamelink_identity) {
-          BOOST_LOG(info) << "GameLink pad: slot "sv << slot << " is \""sv << s.name << "\" with address "sv << format_address(s.address.address) << " (from the "sv
-                          << address_source_name(s.address.source) << ')';
-          if (metadata.gamelink_identity->address && s.address.source != address_source_e::client) {
-            BOOST_LOG(warning) << "GameLink pad: another pad already has address "sv << format_address(*metadata.gamelink_identity->address) << "; slot "sv << slot
-                               << " uses its "sv << address_source_name(s.address.source) << " address"sv;
-          }
-        }
-        lock.unlock();
-        wake_.notify_all();
-        return 0;
-      }
+    const auto kind = kind_of_node(*slot);
+    BOOST_LOG(info) << "Gamepad "sv << id.globalIndex << " will be a GameLink pad (Bluetooth "sv << kind_name(kind) << ") in slot "sv << *slot << " (client type "sv
+                    << static_cast<int>(metadata.type) << ", gamepad = "sv << gamepad_profile_ << ')';
+    if (kind != wanted) {
+      BOOST_LOG(warning) << "GameLink pad: no free "sv << kind_name(wanted) << " node for gamepad "sv << id.globalIndex;
     }
-    BOOST_LOG(warning) << "GameLink pad: all pad nodes are taken; gamepad "sv << id.globalIndex << " uses another driver"sv;
-    return -1;
+    take_slot_locked(*slot, id.globalIndex, id.clientRelativeIndex, std::move(feedback_queue), metadata.gamelink_identity);
+    lock.unlock();
+    wake_.notify_all();
+    return 0;
   }
 
   int backend_t::rebind(const platf::gamepad_id_t &id, platf::feedback_queue_t feedback_queue) {
@@ -484,6 +522,7 @@ namespace gamelink::pad {
       bool restart = false;
       address_choice_t address;
       std::string name;
+      bool log_restart = false;
     };
 
     std::array<work_t, slot_count> work {};
@@ -494,6 +533,10 @@ namespace gamelink::pad {
         auto &s = slots_[slot];
         work[slot].generation = s.generation;
         if (s.active && !s.open && s.enabled && !s.restart && now - s.enabled_at > open_timeout_) {
+          // Restarted once and still nothing: Windows is not starting this node. Give the controller another one.
+          if (s.restart_logged && move_stuck_locked(slot)) {
+            continue;
+          }
           if (!s.timeout_logged) {
             BOOST_LOG(error) << "GameLink pad: slot "sv << slot << " did not appear within "sv << open_timeout_.count() << " ms; restarting it"sv;
             s.timeout_logged = true;
@@ -508,6 +551,8 @@ namespace gamelink::pad {
         if (s.active && (!s.enabled || s.restart)) {
           work[slot].action = action_e::enable;
           work[slot].restart = s.enabled && s.restart;
+          work[slot].log_restart = work[slot].restart && !s.restart_logged;
+          s.restart_logged = s.restart_logged || work[slot].restart;
           work[slot].address = s.address;
           work[slot].name = s.name;
         } else if (s.active && !s.open) {
@@ -528,7 +573,8 @@ namespace gamelink::pad {
             // Enabling a node that is already up does nothing, and Windows keeps an unplugged pad's node up with
             // its pad gone. Turn it off first (unplugged first, in case its pad is still there and held open); the
             // enable reports whether the restart worked.
-            BOOST_LOG(info) << "GameLink pad: restarting slot "sv << slot;
+            auto &level = work[slot].log_restart ? info : debug;
+            BOOST_LOG(level) << "GameLink pad: restarting slot "sv << slot;
             ops_->unplug(slot);
             ops_->set_enabled(slot, false);
           }
@@ -567,6 +613,7 @@ namespace gamelink::pad {
         case action_e::enable:
           if (done[slot]) {
             s.enabled = true;
+            s.appeared = false;
             s.restart = false;
             s.enabled_at = std::chrono::steady_clock::now();
             s.node_address = work[slot].address.address;
@@ -581,6 +628,7 @@ namespace gamelink::pad {
             break;
           }
           s.open = true;
+          s.appeared = true;
           BOOST_LOG(info) << "GameLink pad: slot "sv << slot << " ready after "sv
                           << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - s.enabled_at).count() << " ms"sv;
           send_locked(slot);
@@ -590,6 +638,8 @@ namespace gamelink::pad {
             s.enabled = false;
             s.restart = false;
             s.node_address = std::nullopt;
+            s.disable_failures = 0;
+            s.stuck = false;
             BOOST_LOG(info) << "GameLink pad: slot "sv << slot << " disabled"sv;
           } else if (unplugged[slot]) {
             // The pad is gone from Steam, but its node stays up: the next controller restarts it rather than
@@ -598,7 +648,13 @@ namespace gamelink::pad {
             BOOST_LOG(info) << "GameLink pad: slot "sv << slot << " unplugged"sv;
           } else {
             s.disable_retry_at = std::chrono::steady_clock::now() + disable_retry_interval;
-            BOOST_LOG(warning) << "GameLink pad: slot "sv << slot << " is still present; retrying in "sv << disable_retry_interval.count() << " s"sv;
+            // Warn once; a node Windows will not switch off would otherwise fill the log every 30 s.
+            // A pad that never appeared since its node was enabled, and whose node will not turn off, is stuck in
+            // Windows: new controllers skip it until a disable works.
+            s.stuck = s.stuck || !s.appeared;
+            auto &level = ++s.disable_failures == 1 ? warning : debug;
+            BOOST_LOG(level) << "GameLink pad: slot "sv << slot << " is still present; retrying every "sv << disable_retry_interval.count() << " s (attempt "sv
+                             << s.disable_failures << ')';
           }
           break;
         case action_e::none:

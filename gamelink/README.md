@@ -203,6 +203,9 @@ How it works:
   the node, where the driver reads it in device add, and removes it when the node is turned off. A node still up
   with another address is restarted. Before enabling, it also sets `"name"` in that controller's Steam preferences
   file to the client's name, keeping every other key, so Steam knows the 8BitDo as itself with the user's name.
+- A pad that has not appeared 5 s after a restart (Windows neither starts nor stops its node, as g1's node 8 did on
+  2026-11-29) is left: its controller moves to the next free node, and new controllers skip that node until the
+  host manages to turn it off. A reboot, or `pnputil /restart-device "ROOT\GAMELINKPAD\0008"`, frees it.
 - Up to four pads of each kind. When the wanted kind has no free node, for example with a driver installed before the
   DualSense and Xbox nodes existed, the controller takes another GameLink kind. Only when every node is taken, or the
   driver is missing, does it fall through to libvirtualhid and then ViGEm as with `gamepad_driver = all`.

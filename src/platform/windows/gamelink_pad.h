@@ -272,6 +272,11 @@ namespace gamelink::pad {
       bool restart = false;  ///< Node enabled but its pad is gone (unplugged, or it never appeared): turn it off and on before opening.
       std::chrono::steady_clock::time_point enabled_at;  ///< When the node was enabled or the slot taken; the open timeout runs from here.
       bool timeout_logged = false;  ///< Open timeout already logged.
+      bool restart_logged = false;  ///< A restart for this owner already logged at info level.
+      unsigned disable_failures = 0;  ///< Failed attempts to turn the pad off since it was last off.
+      bool appeared = false;  ///< The pad opened since its node was last enabled.
+      bool stuck = false;  ///< Windows neither starts nor stops the node; new controllers skip it until a disable works.
+      std::optional<identity_t> identity;  ///< What the owner's client said about it, if anything.
       feedback_t last_feedback;  ///< Last feedback forwarded.
       std::uint32_t generation = 0;  ///< Bumped on every alloc and free, to spot stale worker results.
       std::chrono::steady_clock::time_point disable_retry_at;  ///< No new attempt to turn the pad off before this.
@@ -279,6 +284,31 @@ namespace gamelink::pad {
       std::string name;  ///< The owner's name from the client, for Steam; empty if none.
       std::optional<address_t> node_address;  ///< Address the node was last enabled with; nothing when not known.
     };
+
+    /**
+     * @brief The first free, working slot for a kind, else of the other kinds.
+     * @param wanted The kind the controller should get.
+     * @return The slot, or nothing if every node is taken, missing or stuck. The caller holds `mutex_`.
+     */
+    std::optional<unsigned> free_slot_locked(kind_e wanted);
+
+    /**
+     * @brief Give a slot to a controller.
+     * @param slot The slot; the caller holds `mutex_`.
+     * @param global_index The controller's global gamepad index.
+     * @param client_index Its client-relative index.
+     * @param feedback_queue Its client's feedback queue.
+     * @param identity What its client said about it, if anything.
+     */
+    void take_slot_locked(unsigned slot, int global_index, std::uint8_t client_index, platf::feedback_queue_t feedback_queue, const std::optional<identity_t> &identity);
+
+    /**
+     * @brief Mark a slot whose pad does not come up even after a restart as stuck, and move its controller to another
+     *        free slot.
+     * @param slot The slot; the caller holds `mutex_`.
+     * @return `true` if the controller moved; `false` if no other slot is free, and it stays.
+     */
+    bool move_stuck_locked(unsigned slot);
 
     /**
      * @brief Send a slot's state to its pad, reopening the pad if the send fails.

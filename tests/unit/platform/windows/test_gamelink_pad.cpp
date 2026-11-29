@@ -511,7 +511,7 @@ TEST(GameLinkPad, RestartsPadThatDoesNotAppear) {
 /**
  * @brief A restart whose disable is vetoed keeps the node up, and is tried again after the next timeout.
  */
-TEST(GameLinkPad, RetriesRestartAfterAVetoedDisable) {
+TEST(GameLinkPad, MovesControllerOffANodeThatDoesNotComeBack) {
   fixture_t f;
   f.start();
   f.backend->set_open_timeout(20ms);
@@ -526,12 +526,42 @@ TEST(GameLinkPad, RetriesRestartAfterAVetoedDisable) {
   f.backend->poll_once();
   EXPECT_EQ(f.world->disable_calls[0], 1);  // Waits for the next timeout.
 
-  f.world->veto_disable[0] = false;
+  // Restarted once and still gone, as g1's Xbox node 8 that Windows neither starts nor stops: next free node.
   std::this_thread::sleep_for(30ms);
   f.backend->poll_once();
-  EXPECT_EQ(f.world->disable_calls[0], 2);
+  EXPECT_EQ(f.backend->slot_of(0), 1u);
+
+  // The stuck node is skipped by new controllers until it can be turned off.
+  ASSERT_EQ(f.alloc(1), 0);
+  EXPECT_EQ(f.backend->slot_of(1), 2u);
+  f.world->veto_disable[0] = false;
   f.backend->poll_once();
-  EXPECT_TRUE(f.world->open[0]);
+  EXPECT_FALSE(f.world->enabled[0]);
+  EXPECT_TRUE(f.world->open[1]);
+  f.backend->update(0, {});
+  EXPECT_FALSE(f.world->sent[1].empty());
+  ASSERT_EQ(f.alloc(2), 0);
+  EXPECT_EQ(f.backend->slot_of(2), 0u);
+}
+
+/**
+ * @brief With no other node free, a controller stays on a node that does not come back, which keeps restarting.
+ */
+TEST(GameLinkPad, StaysOnAStuckNodeWhenNoOtherIsFree) {
+  fixture_t f;
+  f.world->exists = {true};
+  f.start();
+  f.backend->set_open_timeout(20ms);
+  ASSERT_EQ(f.alloc(0), 0);
+  f.backend->poll_once();
+  f.world->unplugged[0] = true;
+  f.world->veto_disable[0] = true;
+  for (int i = 0; i < 3; ++i) {
+    std::this_thread::sleep_for(30ms);
+    f.backend->poll_once();
+  }
+  EXPECT_EQ(f.backend->slot_of(0), 0u);
+  EXPECT_EQ(f.world->disable_calls[0], 3);
 }
 
 /**
@@ -956,17 +986,27 @@ TEST(GameLinkPad, NodeUpWithAnotherAddressIsRestarted) {
 TEST(GameLinkPad, LeftoverNodeIsRestartedForAController) {
   fixture_t f;
   f.world->enabled[0] = true;
+  f.start();
+  ASSERT_EQ(f.alloc(0), 0);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->disable_calls[0], 1);
+  EXPECT_EQ(f.world->enable_calls[0], 1);
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->open[0]);
+}
+
+/**
+ * @brief A leftover node that never appears and will not turn off is skipped by new controllers.
+ */
+TEST(GameLinkPad, SkipsLeftoverNodeThatWillNotTurnOff) {
+  fixture_t f;
+  f.world->enabled[0] = true;
   f.world->veto_disable[0] = true;
   f.world->unplug_works = false;
   f.start();
   f.backend->poll_once();
   ASSERT_TRUE(f.world->enabled[0]);
-  f.world->veto_disable[0] = false;
   ASSERT_EQ(f.alloc(0), 0);
-  f.backend->poll_once();
-  EXPECT_EQ(f.world->disable_calls[0], 2);
-  EXPECT_EQ(f.world->enable_calls[0], 1);
-  f.backend->poll_once();
-  EXPECT_TRUE(f.world->open[0]);
+  EXPECT_EQ(f.backend->slot_of(0), 1u);
 }
 #endif
