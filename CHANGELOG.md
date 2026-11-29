@@ -5,6 +5,16 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Mouse mode on request
+- On the Mac the client captured the mouse for the whole stream, but g1 has `mouse = disabled` and hides the cursor,
+  so nothing moved or showed; enabling `mouse` would have let the Apple TV's remote swipes move a cursor in Big
+  Picture.
+- New action `GET /gamelink/action?id=pointer&state=on|off`, granted to every paired client: while on, that device's
+  streams get their mouse input past `mouse = disabled` and the cursor shows in the stream; off, its last stream
+  ending or `take_over` hide it again unless another stream still has it on (`src/gamelink/pointer.*`,
+  `gamelink::shell::set_pointer_visible`, a condition on the mouse handlers in `src/input.cpp`).
+- Unit tests for the registry, the action, the shell's cursor and the input handlers, run on g1.
+
 ### Take over another device's stream
 - A device starting a stream while another one streamed joined that stream at the first device's resolution and
   HDR, and leaving could unplug the other device's controller: on 2026-11-29 the iPhone's stream ended and the Apple

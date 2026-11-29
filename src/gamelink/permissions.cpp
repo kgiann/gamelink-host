@@ -189,7 +189,10 @@ namespace gamelink::actions {
   nlohmann::json describe_permissions(std::string_view contents) {
     nlohmann::json available = nlohmann::json::array();
     for (unsigned i = 0; i < static_cast<unsigned>(action_e::count); ++i) {
-      available.push_back(std::string {action_name(static_cast<action_e>(i))});
+      // Permissions every client has need no checkbox.
+      if (!(granted_to_all & bit(static_cast<action_e>(i)))) {
+        available.push_back(std::string {action_name(static_cast<action_e>(i))});
+      }
     }
     nlohmann::json result {
       {"valid", true},

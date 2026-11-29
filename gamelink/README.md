@@ -376,8 +376,8 @@ artwork); the routes are in `src/nvhttp.cpp`, the web UI's in `src/confighttp.cp
 ### Permissions
 
 Per-client permissions live in `config\gamelink_permissions.json` next to `gamelink.conf`. **A fresh install has no
-file, which allows nothing**: with the API on, a paired client gets `403` for every endpoint and an empty
-`<GameLinkActions>` until permissions are granted. A client is matched by its UUID (from `gamelink_state.json`) or else
+file, which allows nothing** but `pointer`: with the API on, a paired client gets `403` for every other endpoint and
+only `pointer` in `<GameLinkActions>` until permissions are granted. A client is matched by its UUID (from `gamelink_state.json`) or else
 by its name (as in the web UI's client list); clients not listed get `default`. `all` means every permission, including
 ones added later. A missing or invalid file allows nothing; unknown names are logged and ignored.
 
@@ -411,6 +411,7 @@ overwritten. The file can still be edited by hand; the host also re-reads it whe
 | `steam_library`| `/gamelink/steam/library`, `/gamelink/steam/art` and `/gamelink/steam/open`                           |
 | `steam_launch` | `/gamelink/steam/launch`; replacing a running game also needs `quit_game`                              |
 | `take_over`    | End every running stream (below) so the asking device's next stream gets the host to itself.           |
+| `pointer`      | Mouse mode for the asking device's own streams (below). **Every paired client has it**; it is not in the file or the web UI. |
 
 ### Endpoints
 
@@ -431,7 +432,8 @@ unknown client, `403` not allowed, `404` actions off or unknown action, `409` re
 - `GET /gamelink/action?id=<permission>`: answers at once with `action` and `result` (`sleep`: `scheduled` plus
   `sleep_in`; `cancel_sleep`: `cancelled` or `none`; `quit_game`: `started` or `no_game`, or 409 while one runs;
   `focus_steam`: `done`; `close_window`: `closed`, or 409 when Steam or the desktop is in front; `take_over`: `ended`
-  or `none`, plus `ended` with the number of streams ended).
+  or `none`, plus `ended` with the number of streams ended; `pointer`: `on`, `off` or `none`).
+- `GET /gamelink/action?id=pointer&state=on|off`: mouse mode (below). `400` without `state=on` or `state=off`.
 
 **Take over.** A device calls `take_over` just before its own `/launch` or `/resume`. The host ends every stream,
 the asking device's stale one included, and answers once they have all ended; the app (Big Picture and the game)
@@ -442,8 +444,19 @@ pads leave with its stream. The asking device's stream then starts with no other
 GameLink virtual display) is set up again for its resolution, frame rate and HDR. Without `take_over`, a second
 device joins the running display as upstream does: same mode and HDR as the first, scaled to its resolution.
 
-`/serverinfo` over HTTPS adds `<GameLinkActions>` with the comma-separated permissions of the asking client (empty
-when none or when the API is off), and `GameLinkFeatures` lists `actions` and `steam`. Over plain HTTP nothing is added, so
+**Mouse mode (`pointer`).** g1 keeps `mouse = disabled` and the stream shell hides the cursor, so no pointer ever
+shows unless a device asks for one. `state=on` applies to the asking device's own streams (found by its certificate):
+their mouse input (relative and absolute moves, buttons, both scroll wheels) is used although `mouse` is disabled, and
+the cursor is shown in the stream (system cursors put back, cursor drawn into the frames). `state=off`, the end of the
+device's last stream, or `take_over` drops that device's mouse input again and hides the cursor again, unless another
+device's stream still has mouse mode on. A new stream of the device starts with it off. Answer:
+`<action>pointer</action><result>on</result>` (or `off`); `none` when the device has no running stream, and nothing
+changes. Streams that never ask (the Apple TV, older clients) stay ignored. Touch and pen input stay off. With
+`gamelink_hide_cursor` off the cursor is already shown, so only the mouse input changes. Code:
+`src/gamelink/pointer.*`, `gamelink::shell::set_pointer_visible`, one condition per mouse handler in `src/input.cpp`.
+
+`/serverinfo` over HTTPS adds `<GameLinkActions>` with the comma-separated permissions of the asking client, always
+including `pointer` (empty when the API is off), and `GameLinkFeatures` lists `actions` and `steam`. Over plain HTTP nothing is added, so
 unpaired scanners learn nothing about it.
 
 The requesting client is identified by the certificate its own TLS connection verified with (one hook in the HTTPS

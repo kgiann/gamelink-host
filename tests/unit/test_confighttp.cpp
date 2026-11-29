@@ -805,7 +805,8 @@ TEST_F(ConfigHttpTest, GameLinkPermissionsAreReadAndChangedForTheRunningHost) {
   EXPECT_TRUE(after.at("status").get<bool>());
   EXPECT_EQ(after.at("clients").dump(), R"({"GameLink - Apple TV":["status","sleep"],"Old iPad":["status"]})");
 #ifdef _WIN32
-  EXPECT_EQ(gamelink::actions::allowed_actions({"GameLink - Apple TV", "uuid-1"}), "status,sleep");
+  // pointer is every client's, so it is listed without a grant.
+  EXPECT_EQ(gamelink::actions::allowed_actions({"GameLink - Apple TV", "uuid-1"}), "status,sleep,pointer");
 #endif
 
   const auto removed = client->request("POST", "/gamelink-permissions-test", R"({"client":"Old iPad","remove":true})", authenticated_json_headers());

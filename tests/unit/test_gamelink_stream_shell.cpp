@@ -462,6 +462,97 @@ TEST_F(GameLinkShellTest, CursorIsRestoredWhenTheControllerIsDestroyedMidStream)
   EXPECT_TRUE(display_cursor);
 }
 
+TEST_F(GameLinkShellTest, MouseModeShowsTheCursorAndPutsTheSystemCursorsBack) {
+  auto controller = make_controller();
+  const gamelink::shell::config_t options {.hide_cursor = true};
+  controller->stream_started(options);
+  EXPECT_FALSE(display_cursor);
+  EXPECT_FALSE(controller->pointer_shown());
+
+  controller->set_pointer_visible(true);
+  EXPECT_TRUE(display_cursor);
+  EXPECT_TRUE(controller->pointer_shown());
+  EXPECT_EQ(calls_->show_cursor, 1);
+  EXPECT_FALSE(controller->system_cursor_hidden());
+  EXPECT_FALSE(std::filesystem::exists(state_file_));
+
+  // Asking again changes nothing.
+  controller->set_pointer_visible(true);
+  EXPECT_EQ(calls_->show_cursor, 1);
+}
+
+TEST_F(GameLinkShellTest, MouseModeOffHidesTheCursorAgainWithStateFile) {
+  auto controller = make_controller();
+  const gamelink::shell::config_t options {.hide_cursor = true};
+  controller->stream_started(options);
+  controller->set_pointer_visible(true);
+
+  controller->set_pointer_visible(false);
+  EXPECT_FALSE(display_cursor);
+  EXPECT_FALSE(controller->pointer_shown());
+  EXPECT_EQ(calls_->hide_cursor, 2);
+  EXPECT_TRUE(controller->system_cursor_hidden());
+  EXPECT_EQ(state(), "system_cursor\n");
+
+  controller->set_pointer_visible(false);
+  EXPECT_EQ(calls_->hide_cursor, 2);
+}
+
+TEST_F(GameLinkShellTest, FailedHideAfterMouseModeStillLeavesTheCursorOutOfTheStream) {
+  auto controller = make_controller();
+  controller->stream_started({.hide_cursor = true});
+  controller->set_pointer_visible(true);
+  calls_->hide_cursor_result = false;
+  controller->set_pointer_visible(false);
+  EXPECT_FALSE(display_cursor);
+  EXPECT_FALSE(controller->system_cursor_hidden());
+  EXPECT_FALSE(std::filesystem::exists(state_file_));
+}
+
+TEST_F(GameLinkShellTest, StreamEndWithMouseModeOnRestoresTheCursorOnce) {
+  auto controller = make_controller();
+  const gamelink::shell::config_t options {.hide_cursor = true};
+  display_cursor = true;
+  controller->stream_started(options);
+  controller->set_pointer_visible(true);
+  controller->stream_stopped(options);
+  EXPECT_TRUE(display_cursor);
+  EXPECT_FALSE(controller->pointer_shown());
+  EXPECT_EQ(calls_->show_cursor, 1);
+
+  // The next stream starts hidden again.
+  controller->stream_started(options);
+  EXPECT_FALSE(display_cursor);
+  EXPECT_EQ(calls_->hide_cursor, 2);
+}
+
+TEST_F(GameLinkShellTest, MouseModeDoesNothingWhileTheShellDoesNotHideTheCursor) {
+  auto controller = make_controller();
+  display_cursor = true;
+  controller->set_pointer_visible(true);
+  EXPECT_FALSE(controller->pointer_shown());
+
+  controller->stream_started({});
+  controller->set_pointer_visible(true);
+  controller->set_pointer_visible(false);
+  EXPECT_TRUE(display_cursor);
+  EXPECT_FALSE(controller->pointer_shown());
+  EXPECT_EQ(calls_->hide_cursor, 0);
+  EXPECT_EQ(calls_->show_cursor, 0);
+}
+
+TEST_F(GameLinkShellTest, GlobalMouseModeHookNeedsInit) {
+  display_cursor = false;
+  gamelink::shell::set_pointer_visible(true);
+  EXPECT_FALSE(display_cursor);
+
+  // With a controller but no stream the cursor is not the shell's to show.
+  auto guard = gamelink::shell::init(state_file_);
+  ASSERT_NE(guard, nullptr);
+  gamelink::shell::set_pointer_visible(true);
+  EXPECT_FALSE(display_cursor);
+}
+
 TEST_F(GameLinkShellTest, TaskbarHiddenWhileStreamingWithStateFile) {
   auto controller = make_controller();
   const gamelink::shell::config_t options {.hide_taskbar = true};

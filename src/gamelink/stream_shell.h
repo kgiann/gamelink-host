@@ -332,6 +332,24 @@ namespace gamelink::shell {
     bool system_cursor_hidden();
 
     /**
+     * @brief Show or hide the cursor for mouse mode while the stream shell hides it.
+     *
+     * Shown: the system cursors are put back and the cursor is drawn into the stream. Hidden: the cursor is blanked
+     * and left out of the stream again, as at stream start. Does nothing while the shell is not hiding the cursor
+     * (`gamelink_hide_cursor` off or no stream). The next stream_stopped() restores everything as usual.
+     *
+     * @param visible Whether mouse mode wants the cursor visible.
+     */
+    void set_pointer_visible(bool visible);
+
+    /**
+     * @brief Whether mouse mode currently has the cursor shown.
+     *
+     * @return `true` between set_pointer_visible(true) and the next hide or stream end.
+     */
+    bool pointer_shown();
+
+    /**
      * @brief Whether the focus watchdog was started by this controller.
      *
      * @return `true` while streaming with focus keeping on.
@@ -381,6 +399,7 @@ namespace gamelink::shell {
     bool saved_cursor_ = true;  ///< Cursor setting to restore.
     bool taskbar_hidden_ = false;  ///< Whether the taskbar is hidden by this controller.
     bool system_cursor_hidden_ = false;  ///< Whether the system cursors are blanked by this controller.
+    bool pointer_shown_ = false;  ///< Whether mouse mode shows the cursor while it would otherwise be hidden.
     bool watchdog_running_ = false;  ///< Whether the focus watchdog is running.
     std::optional<std::chrono::steady_clock::time_point> direct_launch_;  ///< When a client asked for a direct launch.
 
@@ -420,6 +439,13 @@ namespace gamelink::shell {
    * @brief Notify the process-wide controller that a client asked to launch a game. Does nothing before init().
    */
   void game_launching();
+
+  /**
+   * @brief Show or hide the cursor for mouse mode through the process-wide controller. Does nothing before init().
+   *
+   * @param visible Whether some streaming client has mouse mode on.
+   */
+  void set_pointer_visible(bool visible);
 
   /**
    * @brief Ask the process-wide controller to put the host to sleep after @p delay.

@@ -28,6 +28,7 @@ extern "C" {
 // local includes
 #include "src/config.h"
 #include "src/gamelink/pad_identity.h"
+#include "src/gamelink/pointer.h"
 #include "src/input.h"
 #include "src/platform/virtualhid_input.h"
 #include "src/utility.h"
@@ -747,6 +748,83 @@ TEST_F(InputGamepadSessionTest, RefreshesSharedVirtualInputAfterLicenseStateChan
   EXPECT_NE(context().keyboard->device_id(), original_keyboard_id);
   EXPECT_NE(context().mouse->device_id(), original_mouse_id);
   EXPECT_EQ(runtime().active_device_count(), active_devices);
+}
+
+TEST_F(InputGamepadSessionTest, MouseDisabledDropsMouseInputUnlessTheStreamsClientTurnedMouseModeOn) {
+  config::input.mouse = false;
+  auto &pointer = gamelink::pointer::registry();
+  pointer.reset();
+  input::testing::set_input_task_sink([](std::shared_ptr<input::input_t>) {
+  });
+  auto stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), "MAC CERT");
+  ASSERT_NE(stream_input, nullptr);
+  ASSERT_NE(context().mouse, nullptr);
+
+  // Queue a packet like the control stream does and dispatch it.
+  const auto send = [&stream_input]<class Packet>(Packet packet, std::uint32_t magic) {
+    packet.header.size = util::endian::big<std::uint32_t>(sizeof(packet) - sizeof(packet.header.size));
+    packet.header.magic = util::endian::little(magic);
+    std::vector<std::uint8_t> bytes(sizeof(packet));
+    std::memcpy(bytes.data(), &packet, sizeof(packet));
+    input::passthrough(stream_input, std::move(bytes));
+    input::testing::process_queued_messages(stream_input);
+  };
+  NV_MOUSE_BUTTON_PACKET right_button {};
+  right_button.button = BUTTON_RIGHT;
+  NV_SCROLL_PACKET scroll {};
+  scroll.scrollAmt1 = util::endian::big<short>(120);
+  SS_HSCROLL_PACKET hscroll {};
+  hscroll.scrollAmount = util::endian::big<short>(120);
+  const auto expect_last_move = [this](int x, int y) {
+    const auto event = context().mouse->last_submitted_event();
+    EXPECT_EQ(event.kind, lvh::MouseEventKind::relative_motion);
+    EXPECT_EQ(event.x, x);
+    EXPECT_EQ(event.y, y);
+  };
+  const auto expect_dropped = [&]() {
+    const auto before = context().mouse->last_submitted_event();
+    input::testing::send_relative_mouse_packet(stream_input, 12, -7);
+    input::testing::send_absolute_mouse_packet(stream_input, 300, 200, 1920, 1080);
+    send(right_button, MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5);
+    send(scroll, SCROLL_MAGIC_GEN5);
+    send(hscroll, SS_HSCROLL_MAGIC);
+    const auto after = context().mouse->last_submitted_event();
+    EXPECT_EQ(after.kind, before.kind);
+    EXPECT_EQ(after.x, before.x);
+    EXPECT_EQ(after.y, before.y);
+  };
+
+  // A stream without mouse mode (an Apple TV, an old client) stays ignored.
+  pointer.stream_started("MAC CERT");
+  expect_dropped();
+
+  ASSERT_EQ(pointer.request("MAC CERT", true), gamelink::pointer::result_e::on);
+  input::testing::send_relative_mouse_packet(stream_input, 12, -7);
+  expect_last_move(12, -7);
+  input::testing::send_absolute_mouse_packet(stream_input, 300, 200, 1920, 1080);
+  input::testing::send_relative_mouse_packet(stream_input, 1, 1);
+  send(right_button, MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5);
+  EXPECT_NE(context().mouse->last_submitted_event().kind, lvh::MouseEventKind::relative_motion);
+  send(right_button, MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5);
+  input::testing::send_relative_mouse_packet(stream_input, 2, 2);
+  send(scroll, SCROLL_MAGIC_GEN5);
+  EXPECT_NE(context().mouse->last_submitted_event().kind, lvh::MouseEventKind::relative_motion);
+  input::testing::send_relative_mouse_packet(stream_input, 3, 3);
+  send(hscroll, SS_HSCROLL_MAGIC);
+  EXPECT_NE(context().mouse->last_submitted_event().kind, lvh::MouseEventKind::relative_motion);
+
+  // Off drops it again.
+  input::testing::send_relative_mouse_packet(stream_input, 4, 4);
+  ASSERT_EQ(pointer.request("MAC CERT", false), gamelink::pointer::result_e::off);
+  expect_dropped();
+  expect_last_move(4, 4);
+
+  // So does the end of the client's stream.
+  pointer.request("MAC CERT", true);
+  pointer.stream_stopped("MAC CERT");
+  expect_dropped();
+
+  pointer.reset();
 }
 
 TEST_F(InputGamepadSessionTest, RetargetsRelativeMouseFromLatestStreamGeometry) {

@@ -24,6 +24,7 @@
 // local includes
 #include <src/config.h>
 #include <src/gamelink/actions.h>
+#include <src/gamelink/pointer.h>
 
 using namespace std::literals;
 namespace actions = gamelink::actions;
@@ -515,7 +516,7 @@ TEST(GameLinkActionsNamesTest, EveryActionHasANameThatParsesBack) {
 TEST(GameLinkActionsNamesTest, PermissionListFollowsActionOrder) {
   EXPECT_EQ(actions::permission_list(0), "");
   EXPECT_EQ(actions::permission_list(actions::bit(actions::action_e::sleep) | actions::bit(actions::action_e::status)), "status,sleep");
-  EXPECT_EQ(actions::permission_list(actions::all_permissions), "status,sleep,cancel_sleep,quit_game,focus_steam,close_window,steam_library,steam_launch,take_over");
+  EXPECT_EQ(actions::permission_list(actions::all_permissions), "status,sleep,cancel_sleep,quit_game,focus_steam,close_window,steam_library,steam_launch,take_over,pointer");
 }
 
 TEST(GameLinkActionsNamesTest, QuitStatesAndResultsHaveNames) {
@@ -1035,6 +1036,69 @@ TEST_F(GameLinkActionsTest, TakeOverWithoutStreamControlEndsNothing) {
   EXPECT_NE(answer.body.find("<result>none</result>"), std::string::npos);
 }
 
+TEST_F(GameLinkActionsTest, PointerTurnsMouseModeOnAndOffForTheClientsOwnStreams) {
+  auto &registry = gamelink::pointer::registry();
+  registry.reset();
+  auto service = make_service();
+  auto mac = iphone_;
+  mac.cert = "MAC CERT";
+  registry.stream_started(mac.cert);
+  registry.stream_started("APPLE TV CERT");
+
+  // No permissions file: pointer needs no grant.
+  const auto on = service->action(mac, "pointer"s, "on"s);
+  EXPECT_EQ(on.status_code, 200);
+  EXPECT_NE(on.body.find("<action>pointer</action>"), std::string::npos);
+  EXPECT_NE(on.body.find("<result>on</result>"), std::string::npos);
+  EXPECT_TRUE(gamelink::pointer::accepts(mac.cert));
+  EXPECT_FALSE(gamelink::pointer::accepts("APPLE TV CERT"));
+
+  const auto off = service->action(mac, "pointer"s, "off"s);
+  EXPECT_EQ(off.status_code, 200);
+  EXPECT_NE(off.body.find("<result>off</result>"), std::string::npos);
+  EXPECT_FALSE(gamelink::pointer::accepts(mac.cert));
+  registry.reset();
+}
+
+TEST_F(GameLinkActionsTest, PointerWithoutAStreamAnswersNoneAndChangesNothing) {
+  auto &registry = gamelink::pointer::registry();
+  registry.reset();
+  auto service = make_service();
+  auto mac = iphone_;
+  mac.cert = "MAC CERT";
+  registry.stream_started("APPLE TV CERT");
+
+  const auto answer = service->action(mac, "pointer"s, "on"s);
+  EXPECT_EQ(answer.status_code, 200);
+  EXPECT_NE(answer.body.find("<result>none</result>"), std::string::npos);
+  EXPECT_FALSE(registry.visible());
+
+  // A request whose certificate is unknown has no stream either.
+  EXPECT_NE(service->action(iphone_, "pointer"s, "on"s).body.find("<result>none</result>"), std::string::npos);
+  registry.reset();
+}
+
+TEST_F(GameLinkActionsTest, PointerNeedsAnOnOrOffStateAndTheApi) {
+  auto service = make_service();
+  EXPECT_EQ(service->action(iphone_, "pointer"s).status_code, 400);
+  EXPECT_EQ(service->action(iphone_, "pointer"s, "toggle"s).status_code, 400);
+  EXPECT_EQ(make_service({false, 1s})->action(iphone_, "pointer"s, "on"s).status_code, 404);
+  {
+    std::lock_guard lock {desktop_->mutex};
+    desktop_->supported = false;
+  }
+  EXPECT_EQ(service->action(iphone_, "pointer"s, "on"s).status_code, 503);
+}
+
+TEST_F(GameLinkActionsTest, PointerIsEveryClientsWithoutBeingWrittenToTheFile) {
+  write_permissions(standard_permissions);
+  auto service = make_service();
+  EXPECT_EQ(service->permissions(other_), 0u);
+  EXPECT_EQ(service->permissions(iphone_) & actions::granted_to_all, 0u);
+  EXPECT_EQ(actions::granted_to_all, actions::bit(actions::action_e::pointer));
+  EXPECT_EQ(actions::permission_list(service->permissions(other_) | actions::granted_to_all), "pointer");
+}
+
 TEST_F(GameLinkActionsTest, StatusCountsTheRequestersOwnStreamApart) {
   write_permissions(standard_permissions);
   auto service = make_service();
@@ -1113,8 +1177,8 @@ TEST_F(GameLinkActionsTest, GlobalPermissionsPathAndReloadFollowInit) {
     std::filesystem::last_write_time(permissions_file_, time);
     actions::reload_permissions();
 #ifdef _WIN32
-    EXPECT_EQ(before, "close_window");
-    EXPECT_EQ(actions::allowed_actions(apple_tv_), "steam_launch");
+    EXPECT_EQ(before, "close_window,pointer");
+    EXPECT_EQ(actions::allowed_actions(apple_tv_), "steam_launch,pointer");
 #else
     EXPECT_EQ(before, "");
     EXPECT_EQ(actions::allowed_actions(apple_tv_), "");
@@ -1150,8 +1214,10 @@ TEST_F(GameLinkActionsTest, GlobalFunctionsNeedInitAndFollowTheConfig) {
     auto guard = actions::init(permissions_file_);
 #ifdef _WIN32
     EXPECT_TRUE(actions::enabled());
-    EXPECT_EQ(actions::allowed_actions(apple_tv_), "status,close_window");
-    EXPECT_EQ(actions::allowed_actions(other_), "");
+    EXPECT_EQ(actions::allowed_actions(apple_tv_), "status,close_window,pointer");
+    EXPECT_EQ(actions::allowed_actions(other_), "pointer");
+    // pointer reaches the service; without a stream of its own the client gets "none".
+    EXPECT_NE(actions::handle_action(other_, "pointer"s, "on"s).body.find("<result>none</result>"), std::string::npos);
     // Only the status and a refused action: nothing here touches the desktop.
     EXPECT_EQ(actions::handle_action(other_, "close_window"s).status_code, 403);
     EXPECT_EQ(actions::handle_steam_library(other_).status_code, 403);

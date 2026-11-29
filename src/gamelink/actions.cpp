@@ -22,6 +22,7 @@
 // local includes
 #include "src/gamelink/actions.h"
 #include "src/gamelink/appinfo.h"
+#include "src/gamelink/pointer.h"
 #include "src/gamelink/steam.h"
 #include "src/gamelink/stream_shell.h"
 #include "src/logging.h"
@@ -56,6 +57,7 @@ namespace gamelink::actions {
       "steam_library"sv,
       "steam_launch"sv,
       "take_over"sv,
+      "pointer"sv,
     };
 
     /**
@@ -428,15 +430,21 @@ namespace gamelink::actions {
   }
 
   void stream_client_started(const std::string &cert) {
-    std::lock_guard lock {streams_mutex};
-    streams.insert(cert);
+    {
+      std::lock_guard lock {streams_mutex};
+      streams.insert(cert);
+    }
+    pointer::registry().stream_started(cert);
   }
 
   void stream_client_stopped(const std::string &cert) {
-    std::lock_guard lock {streams_mutex};
-    if (const auto it = streams.find(cert); it != streams.end()) {
-      streams.erase(it);
+    {
+      std::lock_guard lock {streams_mutex};
+      if (const auto it = streams.find(cert); it != streams.end()) {
+        streams.erase(it);
+      }
     }
+    pointer::registry().stream_stopped(cert);
   }
 
   std::vector<std::string> stream_clients() {
@@ -813,7 +821,7 @@ namespace gamelink::actions {
       error = error_response(503, "GameLink actions are not supported on this host"sv);
       return false;
     }
-    if (!(permissions_.permissions(client) & bit(action))) {
+    if (!((permissions_.permissions(client) | granted_to_all) & bit(action))) {
       BOOST_LOG(info) << "GameLink: action "sv << action_name(action) << " from \""sv << client.name << "\": denied"sv;
       error = error_response(403, "This client is not allowed to use "s + std::string {action_name(action)});
       return false;
@@ -858,7 +866,7 @@ namespace gamelink::actions {
     return xml_response(tree, 200);
   }
 
-  response_t service_t::action(const client_t &client, const std::optional<std::string> &id) {
+  response_t service_t::action(const client_t &client, const std::optional<std::string> &id, const std::optional<std::string> &state) {
     if (!id || id->empty()) {
       return options_.enabled ? error_response(400, "Missing action id"sv) : error_response(404, "GameLink actions are disabled"sv);
     }
@@ -928,6 +936,12 @@ namespace gamelink::actions {
           BOOST_LOG(info) << "GameLink: action take_over from \""sv << client.name << "\": ended "sv << ended << " stream(s)"sv;
           return xml_response(tree, 200);
         }
+      case action_e::pointer:
+        if (!state || (*state != "on"sv && *state != "off"sv)) {
+          return error_response(400, "state must be on or off"sv);
+        }
+        result = pointer::result_name(client.cert.empty() ? pointer::result_e::none : pointer::registry().request(client.cert, *state == "on"sv));
+        break;
       case action_e::status:
       case action_e::steam_library:
       case action_e::steam_launch:
@@ -1169,7 +1183,10 @@ namespace gamelink::actions {
 
   std::string allowed_actions(const client_t &client) {
     auto service = current();
-    return service ? permission_list(service->permissions(client)) : std::string {};
+    if (!service || !service->enabled()) {
+      return {};
+    }
+    return permission_list(service->permissions(client) | granted_to_all);
   }
 
   std::filesystem::path permissions_path() {
@@ -1192,9 +1209,9 @@ namespace gamelink::actions {
     return error_response(404, "GameLink actions are disabled"sv);
   }
 
-  response_t handle_action(const client_t &client, const std::optional<std::string> &id) {
+  response_t handle_action(const client_t &client, const std::optional<std::string> &id, const std::optional<std::string> &state) {
     if (auto service = current()) {
-      return service->action(client, id);
+      return service->action(client, id, state);
     }
     return error_response(404, "GameLink actions are disabled"sv);
   }

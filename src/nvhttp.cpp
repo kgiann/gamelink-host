@@ -1304,7 +1304,10 @@ namespace nvhttp {
    * @return Its name and UUID, or empty fields if unknown.
    */
   gamelink::actions::client_t gamelink_client(const req_https_t &request) {
-    return gamelink_client_for_cert(gamelink_request_cert(request));
+    auto cert = gamelink_request_cert(request);
+    auto client = gamelink_client_for_cert(cert);
+    client.cert = std::move(cert);
+    return client;
   }
 
   /**
@@ -1348,7 +1351,8 @@ namespace nvhttp {
     } else {
       auto args = request->parse_query_string();
       const auto id = args.find("id"s);
-      answer = gamelink::actions::handle_action(client, id == args.end() ? std::nullopt : std::optional {id->second});
+      const auto state = args.find("state"s);
+      answer = gamelink::actions::handle_action(client, id == args.end() ? std::nullopt : std::optional {id->second}, state == args.end() ? std::nullopt : std::optional {state->second});
     }
     response->write(answer.body);
     response->close_connection_after_response = true;

@@ -85,6 +85,7 @@ namespace gamelink::actions {
     steam_library,  ///< Read the installed Steam library and its artwork.
     steam_launch,  ///< Start an installed Steam game.
     take_over,  ///< End every running stream, so this client's stream gets the host to itself.
+    pointer,  ///< Turn mouse mode on or off for this client's streams: its mouse input is used and the cursor shown.
     count  ///< Number of actions; not an action.
   };
 
@@ -107,6 +108,13 @@ namespace gamelink::actions {
    * @brief Every permission.
    */
   constexpr mask_t all_permissions = (mask_t {1} << static_cast<unsigned>(action_e::count)) - 1;
+
+  /**
+   * @brief Permissions every paired client has, whatever the permissions file says, and that the web UI does not list.
+   *
+   * `pointer` only affects the asking client's own streams, so it needs no grant.
+   */
+  constexpr mask_t granted_to_all = mask_t {1} << static_cast<unsigned>(action_e::pointer);
 
   /**
    * @brief Name of an action, as used in requests, permission files and `/serverinfo`.
@@ -138,6 +146,7 @@ namespace gamelink::actions {
   struct client_t {
     std::string name;  ///< Name given at pairing, as in the web UI.
     std::string uuid;  ///< UUID from the paired-client list.
+    std::string cert;  ///< Certificate the request came with; finds the client's own streams.
   };
 
   /**
@@ -874,9 +883,10 @@ namespace gamelink::actions {
      *
      * @param client Requesting client.
      * @param id Value of the `id` argument; nothing when it is missing.
+     * @param state Value of the `state` argument (`on` or `off`, for `pointer`); nothing when it is missing.
      * @return The answer.
      */
-    response_t action(const client_t &client, const std::optional<std::string> &id);
+    response_t action(const client_t &client, const std::optional<std::string> &id, const std::optional<std::string> &state = std::nullopt);
 
     /**
      * @brief Answer `/gamelink/steam/library`: the installed games.
@@ -1026,9 +1036,10 @@ namespace gamelink::actions {
    *
    * @param client Requesting client.
    * @param id Value of the `id` argument; nothing when it is missing.
+   * @param state Value of the `state` argument; nothing when it is missing.
    * @return The answer; 404 before init().
    */
-  response_t handle_action(const client_t &client, const std::optional<std::string> &id);
+  response_t handle_action(const client_t &client, const std::optional<std::string> &id, const std::optional<std::string> &state = std::nullopt);
 
   /**
    * @brief Answer `/gamelink/steam/library` with the process-wide service.

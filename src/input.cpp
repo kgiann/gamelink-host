@@ -30,6 +30,7 @@ extern "C" {
 
 // local includes
 #include "config.h"
+#include "gamelink/pointer.h"
 #include "globals.h"
 #include "input.h"
 #include "logging.h"
@@ -812,7 +813,8 @@ namespace input {
    * @param packet Protocol packet being processed.
    */
   void passthrough(std::shared_ptr<input_t> &input, PNV_REL_MOUSE_MOVE_PACKET packet) {
-    if (!config::input.mouse) {
+    // GameLink: a stream whose client turned mouse mode on gets its mouse input even with mouse input disabled.
+    if (!config::input.mouse && !gamelink::pointer::accepts(input->session_id)) {
       return;
     }
 
@@ -922,7 +924,8 @@ namespace input {
    * @param packet Protocol packet being processed.
    */
   void passthrough(std::shared_ptr<input_t> &input, PNV_ABS_MOUSE_MOVE_PACKET packet) {
-    if (!config::input.mouse) {
+    // GameLink: a stream whose client turned mouse mode on gets its mouse input even with mouse input disabled.
+    if (!config::input.mouse && !gamelink::pointer::accepts(input->session_id)) {
       return;
     }
 
@@ -962,7 +965,8 @@ namespace input {
    * @param packet The mouse button packet.
    */
   void passthrough(std::shared_ptr<input_t> &input, PNV_MOUSE_BUTTON_PACKET packet) {
-    if (!config::input.mouse) {
+    // GameLink: a stream whose client turned mouse mode on gets its mouse input even with mouse input disabled.
+    if (!config::input.mouse && !gamelink::pointer::accepts(input->session_id)) {
       return;
     }
 
@@ -1338,7 +1342,8 @@ namespace input {
    * @param packet The scroll packet.
    */
   void passthrough(std::shared_ptr<input_t> &input, PNV_SCROLL_PACKET packet) {
-    if (!config::input.mouse) {
+    // GameLink: a stream whose client turned mouse mode on gets its mouse input even with mouse input disabled.
+    if (!config::input.mouse && !gamelink::pointer::accepts(input->session_id)) {
       return;
     }
 
@@ -1361,7 +1366,8 @@ namespace input {
    * @param packet The scroll packet.
    */
   void passthrough(std::shared_ptr<input_t> &input, PSS_HSCROLL_PACKET packet) {
-    if (!config::input.mouse) {
+    // GameLink: a stream whose client turned mouse mode on gets its mouse input even with mouse input disabled.
+    if (!config::input.mouse && !gamelink::pointer::accepts(input->session_id)) {
       return;
     }
 

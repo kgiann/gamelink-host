@@ -215,9 +215,11 @@ TEST(GameLinkPermissionsDescribeTest, DescribesAMissingFileAsAllowingNothing) {
   EXPECT_EQ(description["clients"], nlohmann::json::object());
   EXPECT_EQ(description["default"], nlohmann::json::array());
   EXPECT_EQ(description["warnings"], nlohmann::json::array());
-  ASSERT_EQ(description["available"].size(), static_cast<std::size_t>(actions::action_e::count));
+  // pointer is every client's, so it gets no checkbox.
+  ASSERT_EQ(description["available"].size(), static_cast<std::size_t>(actions::action_e::count) - 1);
   EXPECT_EQ(description["available"][0], "status");
   EXPECT_EQ(description["available"].back(), "take_over");
+  EXPECT_FALSE(description["available"].contains("pointer"));
 }
 
 TEST(GameLinkPermissionsDescribeTest, DescribesEntriesWithTheirKnownPermissionsAndWarnings) {
@@ -308,8 +310,9 @@ TEST_F(GameLinkPermissionsFileTest, TheRunningServiceUsesAChangeAtOnce) {
     ASSERT_TRUE(actions::change_permissions_file(file_, {"GameLink - Apple TV", std::vector<std::string> {"steam_launch"}}, error)) << error;
     const auto second = actions::allowed_actions({"GameLink - Apple TV", "uuid-1"});
 #ifdef _WIN32
-    EXPECT_EQ(first, "close_window");
-    EXPECT_EQ(second, "steam_launch");
+    // pointer is every client's, so it is always listed.
+    EXPECT_EQ(first, "close_window,pointer");
+    EXPECT_EQ(second, "steam_launch,pointer");
 #else
     EXPECT_EQ(first, "");
     EXPECT_EQ(second, "");

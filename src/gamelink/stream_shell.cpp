@@ -355,6 +355,35 @@ namespace gamelink::shell {
     return system_cursor_hidden_;
   }
 
+  void controller_t::set_pointer_visible(bool visible) {
+    std::lock_guard lock {state_mutex_};
+    if (!cursor_hidden_ || visible == pointer_shown_) {
+      return;
+    }
+    pointer_shown_ = visible;
+    display_cursor = visible;
+    if (visible) {
+      if (system_cursor_hidden_) {
+        backend_->show_system_cursor(false);
+        system_cursor_hidden_ = false;
+        write_state();
+      }
+      return;
+    }
+    // Write the state first so a crash while hiding still restores the cursors on the next start.
+    system_cursor_hidden_ = true;
+    write_state();
+    if (!backend_->hide_system_cursor()) {
+      system_cursor_hidden_ = false;
+      write_state();
+    }
+  }
+
+  bool controller_t::pointer_shown() {
+    std::lock_guard lock {state_mutex_};
+    return pointer_shown_;
+  }
+
   void controller_t::restore_taskbar() {
     backend_->show_taskbar();
     taskbar_hidden_ = false;
@@ -362,6 +391,7 @@ namespace gamelink::shell {
   }
 
   void controller_t::restore_cursor() {
+    pointer_shown_ = false;
     if (cursor_hidden_) {
       display_cursor = saved_cursor_;
       cursor_hidden_ = false;
@@ -471,6 +501,12 @@ namespace gamelink::shell {
   void game_launching() {
     if (auto controller = current()) {
       controller->game_launching();
+    }
+  }
+
+  void set_pointer_visible(bool visible) {
+    if (auto controller = current()) {
+      controller->set_pointer_visible(visible);
     }
   }
 
