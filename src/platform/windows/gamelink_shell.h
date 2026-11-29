@@ -296,6 +296,14 @@ namespace gamelink::shell::windows::desktop {
   std::wstring steam_path();
 
   /**
+   * @brief Steam account ID of the user logged in to the console user's Steam client (`ActiveProcess\ActiveUser` in
+   *        their Steam registry key).
+   *
+   * @return The account ID, or 0 if nobody is logged in to Steam.
+   */
+  std::uint32_t steam_active_user();
+
+  /**
    * @brief Process ID of the console user's Steam client (`ActiveProcess\pid` in their Steam registry key).
    *
    * Steam leaves the value behind when it exits, so check that the process is still Steam.

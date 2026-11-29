@@ -266,8 +266,8 @@ namespace gamelink::pad {
 
   using namespace xbox;
 
-  xbox_t::xbox_t(unsigned node):
-      node_ {node & 0x0F},
+  xbox_t::xbox_t(const address_t &address):
+      address_ {address},
       state_ {resting_state(kind_e::xbox)} {
     queue_battery();
     const auto report = state_report();

@@ -89,10 +89,18 @@ namespace gamelink::pad {
     static constexpr unsigned report_period_ms = 15;  ///< Full-mode report cadence of a Bluetooth Pro Controller.
 
     /**
-     * @brief Create a pad for a node.
-     * @param slot The node number, 0-15; it picks the address and serial number.
+     * @brief Create a pad with a Bluetooth address.
+     * @param address The pad's Bluetooth address, also its serial number.
      */
-    explicit switch_pro_t(unsigned slot);
+    explicit switch_pro_t(const address_t &address);
+
+    /**
+     * @brief Create a pad for a node with the node's default address.
+     * @param slot The node number, 0-15.
+     */
+    explicit switch_pro_t(unsigned slot):
+        switch_pro_t {device_address(slot)} {
+    }
 
     kind_e kind() const override {
       return kind_e::switch_pro;
@@ -196,7 +204,7 @@ namespace gamelink::pad {
     void handle_subcommand(const std::uint8_t *data, std::size_t size);
     void decode_rumble(const std::uint8_t *data);
 
-    unsigned slot_;
+    address_t address_;
     host_state_t state_;
     std::uint8_t timer_ = 0;
     unsigned simple_idle_ticks_ = 0;

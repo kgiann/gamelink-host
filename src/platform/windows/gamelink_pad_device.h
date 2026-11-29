@@ -107,6 +107,18 @@ namespace gamelink::pad::win {
    */
   DWORD set_node_enabled(unsigned slot, bool enabled);
 
+  inline constexpr wchar_t address_value[] = L"GameLinkAddress";  ///< REG_BINARY in a node's `Device Parameters` key: its pad's address.
+
+  /**
+   * @brief Give a slot's pad its Bluetooth address: `GameLinkAddress` (6 bytes, REG_BINARY) in the node's
+   *        `Device Parameters` key, which the driver reads when the node starts.
+   * @param slot The slot.
+   * @param address The address, most significant byte first, or nothing to remove the value (the pad then has its
+   *        node's default address).
+   * @return ERROR_SUCCESS (also when there is nothing to remove) or a Win32 error.
+   */
+  DWORD set_node_address(unsigned slot, const std::optional<address_t> &address);
+
   /**
    * @brief Find the HID interface path of a slot's pad.
    * @param slot The slot.

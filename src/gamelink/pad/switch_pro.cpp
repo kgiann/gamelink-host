@@ -440,8 +440,8 @@ namespace gamelink::pad {
     return descriptor;
   }
 
-  switch_pro_t::switch_pro_t(unsigned slot):
-      slot_ {slot & 0x0F},
+  switch_pro_t::switch_pro_t(const address_t &address):
+      address_ {address},
       state_ {resting_state(kind_e::switch_pro)} {
   }
 
@@ -450,7 +450,7 @@ namespace gamelink::pad {
   }
 
   std::wstring switch_pro_t::serial() const {
-    return serial_number(slot_);
+    return serial_number(address_);
   }
 
   void switch_pro_t::set_host_state(const host_state_t &state) {
@@ -658,8 +658,7 @@ namespace gamelink::pad {
           payload[1] = 0x21;  // Firmware minor.
           payload[2] = 0x03;  // Pro Controller.
           payload[3] = 0x02;
-          const auto address = device_address(slot_);
-          std::memcpy(payload + 4, address.data(), address.size());
+          std::memcpy(payload + 4, address_.data(), address_.size());
           payload[10] = 0x01;
           payload[11] = 0x01;  // Colours are in SPI.
           break;

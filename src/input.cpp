@@ -339,6 +339,8 @@ namespace input {
     int32_t accumulated_hscroll_delta {};  ///< Accumulated hscroll delta.
 
     int streams {};  ///< Streams of the client that use this state; guarded by the retained input state's mutex.
+
+    std::string session_id;  ///< Key of this state among the retained inputs: the client's certificate, else its unique ID.
   };
 
   /**
@@ -1420,7 +1422,10 @@ namespace input {
       return -1;
     }
 
-    if (platf::alloc_gamepad(platf_input, {id, static_cast<std::uint8_t>(client_index)}, arrival, input->feedback_queue)) {
+    // GameLink: the client's /gamelink/pads table says which physical controller this is.
+    auto identified = arrival;
+    identified.gamelink_identity = gamelink::pad::identities().find(input->session_id, static_cast<std::uint8_t>(client_index));
+    if (platf::alloc_gamepad(platf_input, {id, static_cast<std::uint8_t>(client_index)}, identified, input->feedback_queue)) {
       free_id(gamepadMask, id);
       return -1;
     }
@@ -2443,6 +2448,7 @@ namespace input {
 
     reset(input);
     if (terminated) {
+      gamelink::pad::identities().clear(session_id);
       dispatch_input_task([terminated = std::move(terminated)]() {
         destroy_gamepads(terminated);
       });
@@ -2456,6 +2462,10 @@ namespace input {
       auto &state = retained_input_state();
       std::lock_guard lock {state.mutex};
       state.inputs.swap(inputs);
+    }
+    for (const auto &[session_id, input] : inputs) {
+      static_cast<void>(input);
+      gamelink::pad::identities().clear(session_id);
     }
 
     if (!inputs.empty()) {
@@ -2478,6 +2488,7 @@ namespace input {
       input = std::move(iter->second);
       state.inputs.erase(iter);
     }
+    gamelink::pad::identities().clear(session_id);
 
     dispatch_input_task([input = std::move(input)]() {
       destroy_gamepads(input);
@@ -2555,6 +2566,7 @@ namespace input {
           mail->event<input::touch_port_t>(mail::touch_port),
           mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback)
         );
+        input->session_id = session_id;
         state.inputs.try_emplace(std::move(session_id), input);
       }
       ++input->streams;

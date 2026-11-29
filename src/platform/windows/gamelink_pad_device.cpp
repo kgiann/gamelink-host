@@ -252,6 +252,28 @@ namespace gamelink::pad::win {
     return result == CR_SUCCESS ? ERROR_SUCCESS : CM_MapCrToWin32Err(result, ERROR_GEN_FAILURE);
   }
 
+  DWORD set_node_address(unsigned slot, const std::optional<address_t> &address) {
+    DEVINST node;
+    if (const CONFIGRET result = locate(slot, node); result != CR_SUCCESS) {
+      return CM_MapCrToWin32Err(result, ERROR_NOT_FOUND);
+    }
+    HKEY key = nullptr;
+    if (const CONFIGRET result = CM_Open_DevNode_Key(node, KEY_SET_VALUE, 0, RegDisposition_OpenAlways, &key, CM_REGISTRY_HARDWARE); result != CR_SUCCESS) {
+      return CM_MapCrToWin32Err(result, ERROR_GEN_FAILURE);
+    }
+    LSTATUS status;
+    if (address) {
+      status = RegSetValueExW(key, address_value, 0, REG_BINARY, address->data(), static_cast<DWORD>(address->size()));
+    } else {
+      status = RegDeleteValueW(key, address_value);
+      if (status == ERROR_FILE_NOT_FOUND) {
+        status = ERROR_SUCCESS;
+      }
+    }
+    RegCloseKey(key);
+    return static_cast<DWORD>(status);
+  }
+
   std::optional<std::wstring> hid_path(unsigned slot) {
     GUID hid_guid;
     HidD_GetHidGuid(&hid_guid);

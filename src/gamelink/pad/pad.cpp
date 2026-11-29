@@ -158,29 +158,34 @@ namespace gamelink::pad {
     return std::nullopt;
   }
 
-  std::array<std::uint8_t, 6> device_address(unsigned node) {
+  address_t device_address(unsigned node) {
     // Locally administered, so it cannot collide with a real controller.
     return {0x02, 0x47, 0x4C, 0x50, 0x41, static_cast<std::uint8_t>(node & 0x0F)};
   }
 
-  std::wstring serial_number(unsigned node) {
+  std::wstring serial_number(const address_t &address) {
     static constexpr wchar_t digits[] = L"0123456789abcdef";
     std::wstring serial;
-    for (const auto byte : device_address(node)) {
+    for (const auto byte : address) {
       serial.push_back(digits[byte >> 4]);
       serial.push_back(digits[byte & 0x0F]);
     }
     return serial;
   }
 
-  std::unique_ptr<device_t> make_device(unsigned node) {
+  std::wstring serial_number(unsigned node) {
+    return serial_number(device_address(node));
+  }
+
+  std::unique_ptr<device_t> make_device(unsigned node, const std::optional<address_t> &address) {
+    const auto pad_address = address.value_or(device_address(node));
     switch (kind_of_node(node)) {
       case kind_e::switch_pro:
-        return std::unique_ptr<device_t> {new (std::nothrow) switch_pro_t {node}};
+        return std::unique_ptr<device_t> {new (std::nothrow) switch_pro_t {pad_address}};
       case kind_e::dualsense:
-        return std::unique_ptr<device_t> {new (std::nothrow) dualsense_t {node}};
+        return std::unique_ptr<device_t> {new (std::nothrow) dualsense_t {pad_address}};
       case kind_e::xbox:
-        return std::unique_ptr<device_t> {new (std::nothrow) xbox_t {node}};
+        return std::unique_ptr<device_t> {new (std::nothrow) xbox_t {pad_address}};
     }
     return nullptr;
   }

@@ -23,6 +23,7 @@
   #include "src/compat/boost_process.h"
 #endif
 #include "src/config.h"
+#include "src/gamelink/pad_identity.h"
 #include "src/logging.h"
 #include "src/thread_safe.h"
 #include "src/utility.h"
@@ -450,6 +451,7 @@ namespace platf {
     std::uint8_t type;  ///< Protocol or controller type discriminator.
     std::uint16_t capabilities;  ///< Capability flags advertised by the controller.
     std::uint32_t supportedButtons;  ///< Button mask supported by the connected controller.
+    std::optional<gamelink::pad::identity_t> gamelink_identity {};  ///< GameLink: which physical controller this is, from the client's `/gamelink/pads` table.
   };
 
   /**

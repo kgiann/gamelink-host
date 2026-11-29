@@ -27,6 +27,7 @@ extern "C" {
 
 // local includes
 #include "src/config.h"
+#include "src/gamelink/pad_identity.h"
 #include "src/input.h"
 #include "src/platform/virtualhid_input.h"
 #include "src/utility.h"
@@ -507,6 +508,33 @@ TEST_F(InputGamepadSessionTest, ReusesGamepadsAcrossPauseAndDestroysThemOnTermin
 
   auto replacement = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);
   EXPECT_NE(replacement, resumed);
+}
+
+TEST_F(InputGamepadSessionTest, ForgetsTheGameLinkPadTableWhenTheSessionEnds) {
+  const std::string session_id = "gamelink-pad-table-client";
+  auto &identities = gamelink::pad::identities();
+  identities.set(session_id, {{0, {"F131DA1F", "8BitDo", LI_CTYPE_XBOX, std::nullopt}}});
+  auto input = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);
+  const platf::gamepad_arrival_t metadata {LI_CTYPE_XBOX, 0, 0};
+  ASSERT_GE(input::testing::alloc_gamepad(input, 0, metadata), 0);
+  EXPECT_TRUE(identities.find(session_id, 0));
+
+  // A stream that ends without terminating keeps the table for the client's next stream.
+  EXPECT_TRUE(input::detach(input, session_id, false));
+  EXPECT_TRUE(identities.find(session_id, 0));
+  EXPECT_EQ(input::alloc(std::make_shared<safe::mail_raw_t>(), session_id), input);
+  EXPECT_TRUE(input::detach(input, session_id, true));
+  EXPECT_FALSE(identities.find(session_id, 0));
+
+  identities.set(session_id, {{0, {"F131DA1F", "8BitDo", LI_CTYPE_XBOX, std::nullopt}}});
+  input = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);
+  input::terminate_gamepads(session_id);
+  EXPECT_FALSE(identities.find(session_id, 0));
+
+  identities.set(session_id, {{0, {"F131DA1F", "8BitDo", LI_CTYPE_XBOX, std::nullopt}}});
+  input = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);
+  input::terminate_gamepads();
+  EXPECT_FALSE(identities.find(session_id, 0));
 }
 
 TEST_F(InputGamepadSessionTest, KeepsAReconnectedClientsGamepadsWhenItsStaleStreamStops) {

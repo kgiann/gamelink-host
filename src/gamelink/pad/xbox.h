@@ -58,10 +58,18 @@ namespace gamelink::pad {
     static constexpr unsigned report_period_ms = 16;  ///< Keepalive report cadence; state changes go out at once.
 
     /**
-     * @brief Create a pad for a node.
-     * @param node The node number; it picks the serial number.
+     * @brief Create a pad with a Bluetooth address.
+     * @param address The pad's Bluetooth address, also its serial number.
      */
-    explicit xbox_t(unsigned node);
+    explicit xbox_t(const address_t &address);
+
+    /**
+     * @brief Create a pad for a node with the node's default address.
+     * @param node The node number.
+     */
+    explicit xbox_t(unsigned node):
+        xbox_t {device_address(node)} {
+    }
 
     kind_e kind() const override {
       return kind_e::xbox;
@@ -92,7 +100,7 @@ namespace gamelink::pad {
     }
 
     std::wstring serial() const override {
-      return serial_number(node_);
+      return serial_number(address_);
     }
 
     unsigned tick_period_ms() const override {
@@ -117,7 +125,7 @@ namespace gamelink::pad {
     void queue(std::vector<std::uint8_t> report);
     void queue_battery();
 
-    unsigned node_;
+    address_t address_;
     host_state_t state_;
     unsigned battery_ticks_ = 0;
     std::uint16_t low_frequency_ = 0;

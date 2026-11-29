@@ -33,6 +33,8 @@ namespace gamelink::pad {
     xbox = 2,  ///< Microsoft Xbox Wireless Controller.
   };
 
+  using address_t = std::array<std::uint8_t, 6>;  ///< A Bluetooth address, most significant byte first.
+
   inline constexpr unsigned kind_count = 3;  ///< Pad kinds.
   inline constexpr unsigned slots_per_kind = 4;  ///< Device nodes, and so pads at once, per kind.
   inline constexpr unsigned node_count = kind_count * slots_per_kind;  ///< Device nodes in all.
@@ -246,13 +248,21 @@ namespace gamelink::pad {
 
   /**
    * @brief A pad's locally administered Bluetooth address for a node, most significant byte first.
+   * @details The address a pad has when the host gives it none of its own (see `make_device`).
    * @param node The node number, 0-15.
    * @return The address.
    */
-  std::array<std::uint8_t, 6> device_address(unsigned node);
+  address_t device_address(unsigned node);
 
   /**
-   * @brief The HID serial number string for a node: its address as twelve lowercase hex digits.
+   * @brief The HID serial number string for an address: twelve lowercase hex digits, most significant byte first.
+   * @param address The address.
+   * @return The serial number.
+   */
+  std::wstring serial_number(const address_t &address);
+
+  /**
+   * @brief The HID serial number string for a node: its default address as twelve lowercase hex digits.
    * @param node The node number, 0-15.
    * @return The serial number.
    */
@@ -399,7 +409,8 @@ namespace gamelink::pad {
   /**
    * @brief Create the pad a device node presents.
    * @param node The node number; its kind follows from `kind_of_node`.
+   * @param address The pad's Bluetooth address, which is also its serial number; `device_address(node)` if not given.
    * @return The pad, or nothing if out of memory.
    */
-  std::unique_ptr<device_t> make_device(unsigned node);
+  std::unique_ptr<device_t> make_device(unsigned node, const std::optional<address_t> &address = std::nullopt);
 }  // namespace gamelink::pad

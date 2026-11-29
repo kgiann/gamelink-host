@@ -191,6 +191,18 @@ How it works:
   disable (Kernel-PnP event 225), and each vetoed attempt made Steam drop and re-add the pad. So the host first sends
   feature report 0xA2, and the driver fails its device (`WdfDeviceSetFailed`): Windows surprise-removes the pad, as
   when a Bluetooth pad goes out of range, and nothing can veto that. The next enable restarts a node left failed.
+- Each pad has a Bluetooth address, which is also its HID serial number, the address in the Switch Pro's device info
+  and the DualSense's pairing report. Steam files a controller's settings and name under it
+  (`Steam Controller Configs\<account>\config\preferences_NSP<address>.vdf` for a Switch Pro, `DS<address>` for a
+  DualSense; Xbox pads by model). Without more, a pad has its node's address `02:47:4C:50:41:<node>`. The GameLink
+  client sends `GET /gamelink/pads?uniqueid=…&pads=<base64url JSON>` before it reports controllers: per controller
+  number an `id`, the user's `name`, the `type` and, when the Apple TV knows it, the controller's real `address`. The
+  host keeps that table for the client's streaming session (`src/gamelink/pad_identity.*`) and gives the pad the
+  controller's own address (else `02` and five bytes of SHA-256 of `gamelink-pad:<id>`; never one another active pad
+  has). It writes the address to `GameLinkAddress` (REG_BINARY) in the node's `Device Parameters` key before enabling
+  the node, where the driver reads it in device add, and removes it when the node is turned off. A node still up
+  with another address is restarted. Before enabling, it also sets `"name"` in that controller's Steam preferences
+  file to the client's name, keeping every other key, so Steam knows the 8BitDo as itself with the user's name.
 - Up to four pads of each kind. When the wanted kind has no free node, for example with a driver installed before the
   DualSense and Xbox nodes existed, the controller takes another GameLink kind. Only when every node is taken, or the
   driver is missing, does it fall through to libvirtualhid and then ViGEm as with `gamepad_driver = all`.

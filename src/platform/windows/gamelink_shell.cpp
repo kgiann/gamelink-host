@@ -1718,6 +1718,20 @@ namespace gamelink::shell::windows::desktop {
     return {};
   }
 
+  std::uint32_t steam_active_user() {
+    const auto key = console_user_steam_key();
+    if (key.empty()) {
+      return 0;
+    }
+    DWORD user = 0;
+    DWORD size = sizeof(user);
+    const auto process_key = key + L"\\ActiveProcess";
+    if (RegGetValueW(HKEY_USERS, process_key.c_str(), L"ActiveUser", RRF_RT_REG_DWORD, nullptr, &user, &size) != ERROR_SUCCESS) {
+      return 0;
+    }
+    return user;
+  }
+
   std::uint32_t steam_pid() {
     const auto key = console_user_steam_key();
     if (key.empty()) {

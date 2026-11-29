@@ -171,6 +171,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/gamelink/pad/switch_pro.h"
         "${CMAKE_SOURCE_DIR}/src/gamelink/pad/xbox.cpp"
         "${CMAKE_SOURCE_DIR}/src/gamelink/pad/xbox.h"
+        "${CMAKE_SOURCE_DIR}/src/gamelink/pad_identity.cpp"
+        "${CMAKE_SOURCE_DIR}/src/gamelink/pad_identity.h"
         "${CMAKE_SOURCE_DIR}/src/globals.cpp"
         "${CMAKE_SOURCE_DIR}/src/globals.h"
         "${CMAKE_SOURCE_DIR}/src/logging.cpp"

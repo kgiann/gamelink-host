@@ -210,8 +210,8 @@ namespace gamelink::pad {
 
   using namespace dualsense;
 
-  dualsense_t::dualsense_t(unsigned node):
-      node_ {node & 0x0F},
+  dualsense_t::dualsense_t(const address_t &address):
+      address_ {address},
       state_ {resting_state(kind_e::dualsense)} {
     // A pad streams from the moment it opens; SDL decides enhanced mode from the first report it reads.
     queue_state();
@@ -277,9 +277,8 @@ namespace gamelink::pad {
       case feature_pairing:
         {
           report.assign(pairing_size, 0);
-          const auto address = device_address(node_);
           for (int i = 0; i < 6; ++i) {
-            report[1 + i] = address[5 - i];  // Least significant byte first.
+            report[1 + i] = address_[5 - i];  // Least significant byte first.
           }
           break;
         }

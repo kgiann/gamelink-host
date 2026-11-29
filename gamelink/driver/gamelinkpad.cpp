@@ -9,6 +9,10 @@
  * DualSense, 8-11 Xbox (`gamelink::pad::kind_of_node`). The host sends the pad's state with feature
  * report 0xA0 and reads rumble back with feature report 0xA1; feature report 0xA2 unplugs the pad.
  * Everything else is the console protocol, handled by the kind's `gamelink::pad::device_t`.
+ *
+ * The pad's Bluetooth address, which is also its serial number, comes from the REG_BINARY value `GameLinkAddress` in
+ * the node's `Device Parameters` key, written by the host before it enables the node, so Steam knows each physical
+ * controller by its own address. Without it the pad has its node's default address.
  */
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -238,6 +242,29 @@ namespace {
   }
 
   /**
+   * @brief Read the pad's Bluetooth address from the node's device key (`Device Parameters\GameLinkAddress`).
+   * @param device The framework device.
+   * @return The address, most significant byte first, or nothing if the host wrote none.
+   */
+  std::optional<gamelink::pad::address_t> query_address(WDFDEVICE device) {
+    WDFKEY key = nullptr;
+    if (!NT_SUCCESS(WdfDeviceOpenRegistryKey(device, PLUGPLAY_REGKEY_DEVICE, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &key))) {
+      return std::nullopt;
+    }
+    static constexpr wchar_t value_name[] = L"GameLinkAddress";
+    UNICODE_STRING name {sizeof(value_name) - sizeof(wchar_t), sizeof(value_name), const_cast<PWSTR>(value_name)};
+    gamelink::pad::address_t address {};
+    ULONG length = 0;
+    ULONG type = 0;
+    const NTSTATUS status = WdfRegistryQueryValue(key, &name, static_cast<ULONG>(address.size()), address.data(), &length, &type);
+    WdfRegistryClose(key);
+    if (!NT_SUCCESS(status) || type != REG_BINARY || length != address.size()) {
+      return std::nullopt;
+    }
+    return address;
+  }
+
+  /**
    * @brief Periodic report timer.
    * @param timer The timer.
    */
@@ -446,7 +473,7 @@ namespace {
     context->device = device;
     InitializeSRWLock(&context->lock);
     context->slot = query_slot(device);
-    context->pad = gamelink::pad::make_device(context->slot).release();
+    context->pad = gamelink::pad::make_device(context->slot, query_address(device)).release();
     if (context->pad == nullptr) {
       return STATUS_INSUFFICIENT_RESOURCES;
     }

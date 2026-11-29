@@ -6,11 +6,17 @@
 #include "gamelink_pad.h"
 
 // standard includes
+#include <algorithm>
+#include <cwctype>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <vector>
 
 // local includes
 #include "src/logging.h"
 #include "src/platform/windows/gamelink_pad_device.h"
+#include "src/platform/windows/gamelink_shell.h"
 
 using namespace std::literals;
 
@@ -72,7 +78,97 @@ namespace gamelink::pad {
         return handles_[slot].read_feedback();
       }
 
+      bool set_address(unsigned slot, const std::optional<address_t> &address) override {
+        const DWORD result = win::set_node_address(slot, address);
+        if (result != ERROR_SUCCESS) {
+          BOOST_LOG(warning) << "GameLink pad: cannot set the address of slot "sv << slot << ": error "sv << result;
+        }
+        return result == ERROR_SUCCESS;
+      }
+
+      void set_steam_name(kind_e kind, const address_t &address, const std::string &name) override {
+        const auto id = steam_controller_id(kind, address);
+        if (id.empty()) {
+          return;
+        }
+        const auto folder = steam_controller_config_folder();
+        if (folder.empty()) {
+          BOOST_LOG(info) << "GameLink pad: no Steam controller settings folder; Steam's name for "sv << id << " stays as it is"sv;
+          return;
+        }
+        const auto file = folder / ("preferences_" + id + ".vdf");
+        std::string text;
+        std::error_code ec;
+        if (std::filesystem::exists(file, ec)) {
+          std::ifstream in {file, std::ios::binary};
+          std::ostringstream buffer;
+          buffer << in.rdbuf();
+          if (!in) {
+            BOOST_LOG(warning) << "GameLink pad: cannot read "sv << file.string();
+            return;
+          }
+          text = buffer.str();
+        }
+        const auto edit = set_steam_controller_name(text, name);
+        if (edit.result == name_edit_t::result_e::invalid) {
+          BOOST_LOG(warning) << "GameLink pad: "sv << file.string() << " is not a controller preferences file; not naming "sv << id;
+          return;
+        }
+        if (edit.result == name_edit_t::result_e::unchanged) {
+          return;
+        }
+        // Write a new file, then replace the old one, so Steam never reads half a file.
+        auto temporary = file;
+        temporary += ".gamelink";
+        {
+          std::ofstream out {temporary, std::ios::binary | std::ios::trunc};
+          out << edit.text;
+          if (!out) {
+            BOOST_LOG(warning) << "GameLink pad: cannot write "sv << temporary.string();
+            return;
+          }
+        }
+        std::filesystem::rename(temporary, file, ec);
+        if (ec) {
+          BOOST_LOG(warning) << "GameLink pad: cannot replace "sv << file.string() << ": "sv << ec.message();
+          std::filesystem::remove(temporary, ec);
+          return;
+        }
+        BOOST_LOG(info) << "GameLink pad: Steam's name for "sv << id << " is now \""sv << name << '"';
+      }
+
     private:
+      /**
+       * @brief The console user's Steam controller settings folder,
+       *        `<Steam>\steamapps\common\Steam Controller Configs\<account>\config`.
+       * @details The account is Steam's active user, else the only account folder there is.
+       * @return The folder, or an empty path if there is none or several and no active user.
+       */
+      static std::filesystem::path steam_controller_config_folder() {
+        const auto steam = shell::windows::desktop::steam_path();
+        if (steam.empty()) {
+          return {};
+        }
+        const auto configs = std::filesystem::path {steam} / "steamapps" / "common" / "Steam Controller Configs";
+        std::error_code ec;
+        if (const auto user = shell::windows::desktop::steam_active_user(); user != 0) {
+          if (auto folder = configs / std::to_string(user) / "config"; std::filesystem::is_directory(folder, ec)) {
+            return folder;
+          }
+        }
+        std::vector<std::filesystem::path> accounts;
+        for (const auto &entry : std::filesystem::directory_iterator {configs, ec}) {
+          const auto name = entry.path().filename().wstring();
+          if (!name.empty() && std::ranges::all_of(name, [](wchar_t c) {
+                return std::iswdigit(c) != 0;
+              }) &&
+              std::filesystem::is_directory(entry.path() / "config", ec)) {
+            accounts.push_back(entry.path() / "config");
+          }
+        }
+        return accounts.size() == 1 ? accounts.front() : std::filesystem::path {};
+      }
+
       std::array<win::hid_handle_t, backend_t::slot_count> handles_;
     };
   }  // namespace
@@ -183,6 +279,14 @@ namespace gamelink::pad {
         if (s.active || !ops_->node_exists(slot)) {
           continue;
         }
+        std::vector<address_t> in_use;
+        for (unsigned other = 0; other < slot_count; ++other) {
+          if (other != slot && slots_[other].active) {
+            in_use.push_back(slots_[other].address.address);
+          }
+        }
+        s.address = choose_address(metadata.gamelink_identity, slot, in_use);
+        s.name = metadata.gamelink_identity ? metadata.gamelink_identity->name : std::string {};
         s.active = true;
         s.global_index = id.globalIndex;
         s.client_index = id.clientRelativeIndex;
@@ -201,6 +305,14 @@ namespace gamelink::pad {
                         << " (client type "sv << static_cast<int>(metadata.type) << ", gamepad = "sv << gamepad_profile_ << ')';
         if (kind != wanted) {
           BOOST_LOG(warning) << "GameLink pad: no free "sv << kind_name(wanted) << " node for gamepad "sv << id.globalIndex;
+        }
+        if (metadata.gamelink_identity) {
+          BOOST_LOG(info) << "GameLink pad: slot "sv << slot << " is \""sv << s.name << "\" with address "sv << format_address(s.address.address) << " (from the "sv
+                          << address_source_name(s.address.source) << ')';
+          if (metadata.gamelink_identity->address && s.address.source != address_source_e::client) {
+            BOOST_LOG(warning) << "GameLink pad: another pad already has address "sv << format_address(*metadata.gamelink_identity->address) << "; slot "sv << slot
+                               << " uses its "sv << address_source_name(s.address.source) << " address"sv;
+          }
         }
         lock.unlock();
         wake_.notify_all();
@@ -247,6 +359,16 @@ namespace gamelink::pad {
     for (const auto &s : slots_) {
       if (s.active && s.global_index == nr) {
         return s.state;
+      }
+    }
+    return std::nullopt;
+  }
+
+  std::optional<address_t> backend_t::address_of(int nr) const {
+    std::lock_guard lock {mutex_};
+    for (const auto &s : slots_) {
+      if (s.active && s.global_index == nr) {
+        return s.address.address;
       }
     }
     return std::nullopt;
@@ -360,6 +482,8 @@ namespace gamelink::pad {
       action_e action = action_e::none;
       std::uint32_t generation = 0;
       bool restart = false;
+      address_choice_t address;
+      std::string name;
     };
 
     std::array<work_t, slot_count> work {};
@@ -376,9 +500,16 @@ namespace gamelink::pad {
           }
           s.restart = true;
         }
+        if (s.active && s.enabled && !s.open && !s.restart && s.node_address != s.address.address) {
+          // The node is still up with another pad's address (or one left from before the host started): the driver
+          // reads the address only when the node starts, so start it again.
+          s.restart = true;
+        }
         if (s.active && (!s.enabled || s.restart)) {
           work[slot].action = action_e::enable;
           work[slot].restart = s.enabled && s.restart;
+          work[slot].address = s.address;
+          work[slot].name = s.name;
         } else if (s.active && !s.open) {
           work[slot].action = action_e::open;
         } else if (!s.active && s.enabled && !s.restart && now >= s.disable_retry_at) {
@@ -395,9 +526,19 @@ namespace gamelink::pad {
         case action_e::enable:
           if (work[slot].restart) {
             // Enabling a node that is already up does nothing, and Windows keeps an unplugged pad's node up with
-            // its pad gone. Turn it off first; the enable reports whether the restart worked.
+            // its pad gone. Turn it off first (unplugged first, in case its pad is still there and held open); the
+            // enable reports whether the restart worked.
             BOOST_LOG(info) << "GameLink pad: restarting slot "sv << slot;
+            ops_->unplug(slot);
             ops_->set_enabled(slot, false);
+          }
+          {
+            const auto &address = work[slot].address;
+            // The driver reads the address when the node starts, and Steam reads the name when the pad appears.
+            ops_->set_address(slot, address.source == address_source_e::node ? std::nullopt : std::optional {address.address});
+            if (!work[slot].name.empty() && address.source != address_source_e::node) {
+              ops_->set_steam_name(kind_of_node(slot), address.address, work[slot].name);
+            }
           }
           done[slot] = ops_->set_enabled(slot, true);
           break;
@@ -409,6 +550,9 @@ namespace gamelink::pad {
           // follows no longer waits for applications to let go of it.
           unplugged[slot] = ops_->unplug(slot);
           done[slot] = ops_->set_enabled(slot, false);
+          if (done[slot]) {
+            ops_->set_address(slot, std::nullopt);
+          }
           break;
         case action_e::none:
           break;
@@ -425,6 +569,7 @@ namespace gamelink::pad {
             s.enabled = true;
             s.restart = false;
             s.enabled_at = std::chrono::steady_clock::now();
+            s.node_address = work[slot].address.address;
           }
           break;
         case action_e::open:
@@ -444,6 +589,7 @@ namespace gamelink::pad {
           if (done[slot]) {
             s.enabled = false;
             s.restart = false;
+            s.node_address = std::nullopt;
             BOOST_LOG(info) << "GameLink pad: slot "sv << slot << " disabled"sv;
           } else if (unplugged[slot]) {
             // The pad is gone from Steam, but its node stays up: the next controller restarts it rather than

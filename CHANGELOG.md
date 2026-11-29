@@ -5,6 +5,15 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Steam knows each controller by its own Bluetooth address
+- A GameLink pad's address came from its device node, so Steam saw "node 0", not the 8BitDo: names and settings
+  followed the node, and every pad was "Nintendo Switch Pro Controller".
+- New `GET /gamelink/pads` takes the client's controller table (id, name, type, address) per stream
+  (`src/gamelink/pad_identity.*`). Each pad gets the controller's real address (else one hashed from its id), written
+  to the node's `Device Parameters\GameLinkAddress` before enabling; the driver reports it as serial, Switch Pro
+  device info and DualSense pairing address. The client's name goes into Steam's `preferences_<id>.vdf`.
+- Unit tests for the table, address choice, vdf edit and backend; checked on g1 (see below).
+
 ### GameLink icons in place of Sunshine's
 - The host still carried Sunshine's icons: the exe and installer icon, the tray icon and its playing, pausing and
   pairing states, the packaging icons for Linux and macOS, two old image routes, and many unused copies.

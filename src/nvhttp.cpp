@@ -28,6 +28,7 @@
 #include "display_device.h"
 #include "file_handler.h"
 #include "gamelink/actions.h"
+#include "gamelink/pad_identity.h"
 #include "gamelink/stream_shell.h"
 #include "globals.h"
 #include "httpcommon.h"
@@ -1354,6 +1355,49 @@ namespace nvhttp {
     response->close_connection_after_response = true;
   }
 
+  /**
+   * @brief GameLink: take a client's controller table (`/gamelink/pads?pads=<base64url JSON>`).
+   *
+   * @details The table says which physical controller each controller number of the client's stream is, so its
+   * GameLink pad gets that controller's own address and Steam keeps one identity per controller. It is kept for the
+   * client's streaming session, keyed like the session's input (by the client's certificate), and replaces any
+   * earlier table of that client.
+   *
+   * @param response HTTP response object to populate.
+   * @param request HTTP request data from the client.
+   */
+  void gamelink_pads_request(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+    const auto endpoint = request->remote_endpoint();
+    const auto cert = gamelink::actions::peer_cert(gamelink::actions::peer_key(endpoint.address().to_string(), endpoint.port()));
+    const auto client = gamelink_client_for_cert(cert);
+    gamelink::actions::response_t answer;
+    auto args = request->parse_query_string();
+    const auto pads = args.find("pads"s);
+    std::string error;
+    if (client.uuid.empty()) {
+      answer = gamelink::actions::error_response(401, "Unknown client"sv);
+    } else if (pads == args.end()) {
+      answer = gamelink::actions::error_response(400, "Missing pads"sv);
+    } else if (auto table = gamelink::pad::parse_identity_table(pads->second, &error); !table) {
+      BOOST_LOG(warning) << "GameLink pads: refused the table from "sv << client.name << ": "sv << error;
+      answer = gamelink::actions::error_response(400, "Bad pads table: "s + error);
+    } else {
+      for (const auto &[index, identity] : *table) {
+        BOOST_LOG(info) << "GameLink pads: "sv << client.name << " controller "sv << static_cast<int>(index) << " is \""sv << identity.name
+                        << "\" (id "sv << identity.id << ", type "sv << static_cast<int>(identity.type) << ", address "sv
+                        << (identity.address ? gamelink::pad::format_address(*identity.address) : "none"s) << ')';
+      }
+      if (table->empty()) {
+        BOOST_LOG(info) << "GameLink pads: "sv << client.name << " has no controllers"sv;
+      }
+      gamelink::pad::identities().set(cert, std::move(*table));
+      answer = gamelink::actions::error_response(200, "OK"sv);
+    }
+    response->write(answer.body);
+    response->close_connection_after_response = true;
+  }
+
   template<class T>
   void serverinfo(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
     print_req<T>(request);
@@ -1862,6 +1906,7 @@ namespace nvhttp {
     };
     https_server.resource["^/cancel$"]["GET"] = cancel;
     https_server.resource["^/gamelink/status$"]["GET"] = gamelink_actions_request;
+    https_server.resource["^/gamelink/pads$"]["GET"] = gamelink_pads_request;
     https_server.resource["^/gamelink/action$"]["GET"] = gamelink_actions_request;
     https_server.resource["^/gamelink/steam/(library|art|launch|open)$"]["GET"] = gamelink_steam_request;
 

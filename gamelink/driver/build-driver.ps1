@@ -63,7 +63,7 @@ $ctlSources = @(
   (Join-Path $repo 'src\gamelink\pad\dualsense.cpp'),
   (Join-Path $repo 'src\gamelink\pad\xbox.cpp')
 ) | ForEach-Object { "`"$_`"" }
-$ctlCl = "cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /I`"$repo`" /Fo`"$ctlObj\\`" /Fe`"$OutDir\..\gamelinkpadctl.exe`" $($ctlSources -join ' ') setupapi.lib cfgmgr32.lib hid.lib"
+$ctlCl = "cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /I`"$repo`" /Fo`"$ctlObj\\`" /Fe`"$OutDir\..\gamelinkpadctl.exe`" $($ctlSources -join ' ') setupapi.lib cfgmgr32.lib hid.lib advapi32.lib"
 
 $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 $script = Join-Path $obj 'build.cmd'

@@ -97,10 +97,18 @@ namespace gamelink::pad {
     static constexpr unsigned report_period_ms = 4;  ///< Report cadence; SDL drops a silent Bluetooth pad after 500 ms.
 
     /**
-     * @brief Create a pad for a node.
-     * @param node The node number; it picks the address and serial number.
+     * @brief Create a pad with a Bluetooth address.
+     * @param address The pad's Bluetooth address, also its serial number.
      */
-    explicit dualsense_t(unsigned node);
+    explicit dualsense_t(const address_t &address);
+
+    /**
+     * @brief Create a pad for a node with the node's default address.
+     * @param node The node number.
+     */
+    explicit dualsense_t(unsigned node):
+        dualsense_t {device_address(node)} {
+    }
 
     kind_e kind() const override {
       return kind_e::dualsense;
@@ -131,7 +139,7 @@ namespace gamelink::pad {
     }
 
     std::wstring serial() const override {
-      return serial_number(node_);
+      return serial_number(address_);
     }
 
     unsigned tick_period_ms() const override {
@@ -156,7 +164,7 @@ namespace gamelink::pad {
   private:
     void queue_state();
 
-    unsigned node_;
+    address_t address_;
     host_state_t state_;
     std::uint8_t sequence_ = 0;
     std::uint32_t packets_ = 0;

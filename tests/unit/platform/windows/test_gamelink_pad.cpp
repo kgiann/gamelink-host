@@ -14,7 +14,9 @@
   #include <functional>
   #include <memory>
   #include <optional>
+  #include <string>
   #include <thread>
+  #include <tuple>
   #include <vector>
 
   // local includes
@@ -47,6 +49,10 @@ namespace {
     std::atomic<int> sends {0};  ///< Successful send_state calls, readable from other threads.
     std::function<void(unsigned)> on_open;  ///< Called inside open(), without the backend lock held.
     std::function<void(unsigned)> on_disable;  ///< Called inside set_enabled(false), without the backend lock held.
+    std::array<std::optional<pad::address_t>, pad::node_count> address;  ///< Address value per node, as set_address() left it.
+    std::array<std::optional<pad::address_t>, pad::node_count> started_with;  ///< Address value when the node was last enabled.
+    std::array<int, pad::node_count> address_calls {};  ///< set_address() calls.
+    std::vector<std::tuple<pad::kind_e, pad::address_t, std::string>> steam_names;  ///< set_steam_name() calls.
   };
 
   /**
@@ -84,6 +90,9 @@ namespace {
       }
       world_->enabled[slot] = enabled;
       world_->unplugged[slot] = false;
+      if (enabled) {
+        world_->started_with[slot] = world_->address[slot];
+      }
       return true;
     }
 
@@ -126,6 +135,16 @@ namespace {
       return world_->feedback[slot];
     }
 
+    bool set_address(unsigned slot, const std::optional<pad::address_t> &address) override {
+      world_->address_calls[slot]++;
+      world_->address[slot] = address;
+      return true;
+    }
+
+    void set_steam_name(pad::kind_e kind, const pad::address_t &address, const std::string &name) override {
+      world_->steam_names.emplace_back(kind, address, name);
+    }
+
   private:
     std::shared_ptr<fake_world_t> world_;
   };
@@ -164,6 +183,17 @@ namespace {
      */
     int alloc_type(int global, std::uint8_t type) {
       return backend->alloc({global, 0}, {type, 0, 0}, queue);
+    }
+
+    /**
+     * @brief Allocate a gamepad the client named in its pad table.
+     * @param global Global index.
+     * @param identity What the client said about the controller.
+     * @param type `LI_CTYPE_*`.
+     * @return The backend's result.
+     */
+    int alloc_identified(int global, const pad::identity_t &identity, std::uint8_t type = LI_CTYPE_NINTENDO) {
+      return backend->alloc({global, 0}, {type, 0, 0, identity}, queue);
     }
 
     /**
@@ -817,5 +847,126 @@ TEST(GameLinkPad, DeviceOpsOnMissingSlot) {
   EXPECT_FALSE(ops->send_state(3, {}));
   EXPECT_FALSE(ops->read_feedback(3));
   ops->close(3);
+  if (!ops->node_exists(3)) {
+    EXPECT_FALSE(ops->set_address(3, std::nullopt));
+  }
+  // Steam files Xbox pads by model, so this returns before looking for Steam's files.
+  ops->set_steam_name(pad::kind_e::xbox, pad::device_address(8), "Xbox");
+}
+
+/**
+ * @brief A named controller's pad gets its own address and Steam name before its node is enabled.
+ */
+TEST(GameLinkPad, NamedControllerGetsItsAddressBeforeEnable) {
+  fixture_t f;
+  f.start();
+  const pad::address_t address {0x02, 0x1A, 0x2B, 0x3C, 0x4D, 0x5E};
+  ASSERT_EQ(f.alloc_identified(0, {"F131DA1F", "8BitDo", LI_CTYPE_NINTENDO, address}), 0);
+  EXPECT_EQ(f.backend->address_of(0), address);
+  EXPECT_FALSE(f.backend->address_of(1));
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->started_with[0], address);
+  ASSERT_EQ(f.world->steam_names.size(), 1u);
+  EXPECT_EQ(std::get<0>(f.world->steam_names[0]), pad::kind_e::switch_pro);
+  EXPECT_EQ(std::get<1>(f.world->steam_names[0]), address);
+  EXPECT_EQ(std::get<2>(f.world->steam_names[0]), "8BitDo");
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->open[0]);
+
+  // Turning the pad off removes the address, so the node starts with its own next time.
+  f.backend->free(0);
+  f.backend->poll_once();
+  EXPECT_FALSE(f.world->enabled[0]);
+  EXPECT_FALSE(f.world->address[0]);
+}
+
+/**
+ * @brief Without a table entry the pad keeps its node's address and Steam's name is left alone.
+ */
+TEST(GameLinkPad, UnnamedControllerKeepsNodeAddress) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc(0), 0);
+  EXPECT_EQ(f.backend->address_of(0), pad::device_address(0));
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->address_calls[0], 1);
+  EXPECT_FALSE(f.world->started_with[0]);
+  EXPECT_TRUE(f.world->steam_names.empty());
+}
+
+/**
+ * @brief A controller without an address gets one from its id; an empty name leaves Steam's name alone.
+ */
+TEST(GameLinkPad, ControllerIdGivesAddress) {
+  fixture_t f;
+  f.start();
+  ASSERT_EQ(f.alloc_identified(0, {"7F62DB95", "", LI_CTYPE_NINTENDO, std::nullopt}), 0);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->started_with[0], pad::address_from_id("7F62DB95"));
+  EXPECT_TRUE(f.world->steam_names.empty());
+}
+
+/**
+ * @brief Two pads never share an address: the second falls back to its id's address.
+ */
+TEST(GameLinkPad, SameAddressTwiceFallsBack) {
+  fixture_t f;
+  f.start();
+  const pad::address_t address {0x02, 0x6F, 0x7A, 0x8B, 0x9C, 0xAD};
+  ASSERT_EQ(f.alloc_identified(0, {"a", "GameSir", LI_CTYPE_NINTENDO, address}), 0);
+  ASSERT_EQ(f.alloc_identified(1, {"b", "Copy", LI_CTYPE_NINTENDO, address}), 0);
+  EXPECT_EQ(f.backend->address_of(0), address);
+  EXPECT_EQ(f.backend->address_of(1), pad::address_from_id("b"));
+}
+
+/**
+ * @brief A node still up with another controller's address is restarted, so the driver reads the new one.
+ */
+TEST(GameLinkPad, NodeUpWithAnotherAddressIsRestarted) {
+  fixture_t f;
+  f.world->unplug_works = false;
+  f.start();
+  const pad::address_t first {0x02, 0x1A, 0x2B, 0x3C, 0x4D, 0x5E};
+  const pad::address_t second {0x02, 0x6F, 0x7A, 0x8B, 0x9C, 0xAD};
+  ASSERT_EQ(f.alloc_identified(0, {"a", "8BitDo", LI_CTYPE_NINTENDO, first}), 0);
+  f.backend->poll_once();
+  f.backend->poll_once();
+  ASSERT_TRUE(f.world->open[0]);
+
+  // The disable is vetoed, so the node stays up with the first address when the next controller takes the slot.
+  f.world->veto_disable[0] = true;
+  f.backend->free(0);
+  f.backend->poll_once();
+  ASSERT_TRUE(f.world->enabled[0]);
+  f.world->veto_disable[0] = false;
+
+  ASSERT_EQ(f.alloc_identified(1, {"b", "GameSir", LI_CTYPE_NINTENDO, second}), 0);
+  const int unplugs = f.world->unplug_calls[0];
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->unplug_calls[0], unplugs + 1);
+  EXPECT_EQ(f.world->disable_calls[0], 2);
+  EXPECT_EQ(f.world->started_with[0], second);
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->open[0]);
+}
+
+/**
+ * @brief A pad left enabled from before the host started has an unknown address, so a controller restarts it.
+ */
+TEST(GameLinkPad, LeftoverNodeIsRestartedForAController) {
+  fixture_t f;
+  f.world->enabled[0] = true;
+  f.world->veto_disable[0] = true;
+  f.world->unplug_works = false;
+  f.start();
+  f.backend->poll_once();
+  ASSERT_TRUE(f.world->enabled[0]);
+  f.world->veto_disable[0] = false;
+  ASSERT_EQ(f.alloc(0), 0);
+  f.backend->poll_once();
+  EXPECT_EQ(f.world->disable_calls[0], 2);
+  EXPECT_EQ(f.world->enable_calls[0], 1);
+  f.backend->poll_once();
+  EXPECT_TRUE(f.world->open[0]);
 }
 #endif

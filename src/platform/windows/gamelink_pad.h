@@ -26,6 +26,7 @@
 
 // local includes
 #include "src/gamelink/pad/pad.h"
+#include "src/gamelink/pad_identity.h"
 #include "src/platform/common.h"
 
 namespace gamelink::pad {
@@ -93,6 +94,22 @@ namespace gamelink::pad {
      * @return The feedback, or nothing on failure.
      */
     virtual std::optional<feedback_t> read_feedback(unsigned slot) = 0;
+
+    /**
+     * @brief Give a slot's pad its Bluetooth address, which the driver reads when the node is next enabled.
+     * @param slot The slot.
+     * @param address The address, or nothing for the node's default address.
+     * @return `true` on success.
+     */
+    virtual bool set_address(unsigned slot, const std::optional<address_t> &address) = 0;
+
+    /**
+     * @brief Set the name Steam shows for a controller (`"name"` in its Steam preferences file).
+     * @param kind The pad's kind; Steam files Switch Pro and DualSense pads by address, Xbox pads by model.
+     * @param address The pad's address.
+     * @param name The name; not empty.
+     */
+    virtual void set_steam_name(kind_e kind, const address_t &address, const std::string &name) = 0;
   };
 
   /**
@@ -151,6 +168,8 @@ namespace gamelink::pad {
 
     /**
      * @brief Take a slot for a client controller.
+     * @details The pad gets the controller's own address when the client named it (`metadata.gamelink_identity`, see
+     * `choose_address`), and Steam's name for it is set to the client's name before the pad appears.
      * @param id The gamepad IDs.
      * @param metadata The client's arrival metadata.
      * @param feedback_queue Queue for rumble and motion requests to the client.
@@ -227,6 +246,13 @@ namespace gamelink::pad {
     std::optional<host_state_t> state_of(int nr) const;
 
     /**
+     * @brief The Bluetooth address of a global index's pad.
+     * @param nr The global index.
+     * @return The address, or nothing if the index is not ours.
+     */
+    std::optional<address_t> address_of(int nr) const;
+
+    /**
      * @brief Run one worker pass synchronously (tests use this instead of the worker thread).
      */
     void poll_once();
@@ -249,6 +275,9 @@ namespace gamelink::pad {
       feedback_t last_feedback;  ///< Last feedback forwarded.
       std::uint32_t generation = 0;  ///< Bumped on every alloc and free, to spot stale worker results.
       std::chrono::steady_clock::time_point disable_retry_at;  ///< No new attempt to turn the pad off before this.
+      address_choice_t address;  ///< The owner's pad address.
+      std::string name;  ///< The owner's name from the client, for Steam; empty if none.
+      std::optional<address_t> node_address;  ///< Address the node was last enabled with; nothing when not known.
     };
 
     /**
