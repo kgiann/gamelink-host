@@ -20,7 +20,10 @@
 #include <rs.h>
 
 // local includes
+#include <src/gamelink/actions.h>
 #include <src/network.h>
+#include <src/rtsp.h>
+#include <src/stream.h>
 
 namespace stream {
   std::vector<uint8_t> concat_and_insert(uint64_t insert_size, uint64_t slice_size, const std::string_view &data1, const std::string_view &data2);
@@ -137,4 +140,42 @@ TEST(ControlPacketTests, AcceptsTypeAndPayload) {
   ASSERT_TRUE(message);
   EXPECT_EQ(message->first, 0x0206);
   EXPECT_EQ(message->second, "abc");
+}
+
+TEST(StreamSessionTests, StopWithAReasonKeepsTheCodeForTheClient) {
+  stream::config_t config {};
+  rtsp_stream::launch_session_t launch_session {};
+  launch_session.gcm_key = crypto::aes_t(16, 0x11);
+  launch_session.iv = crypto::aes_t(16, 0x22);
+  launch_session.client_cert = "cert-tv";
+  const auto session = stream::session::alloc(config, launch_session);
+  ASSERT_TRUE(session);
+  EXPECT_EQ(stream::session::termination_reason(*session), 0u);
+  EXPECT_EQ(stream::session::client_cert(*session), "cert-tv");
+
+  // A session that is not running stays stopped; the code is still kept for the control thread to send.
+  stream::session::stop(*session, gamelink::actions::take_over_termination_code);
+  EXPECT_EQ(stream::session::termination_reason(*session), gamelink::actions::take_over_termination_code);
+  EXPECT_EQ(stream::session::state(*session), stream::session::state_e::STOPPED);
+}
+
+TEST(StreamSessionTests, EndingSessionsWithNoneRunningEndsNothing) {
+  EXPECT_EQ(rtsp_stream::end_sessions(gamelink::actions::take_over_termination_code), 0u);
+  EXPECT_EQ(rtsp_stream::session_count(), 0);
+}
+
+TEST(StreamSessionTests, TakenOverClientGetsItsCodeBeforeTheDisconnect) {
+  const auto result = stream::test_termination_reaches_client(gamelink::actions::take_over_termination_code);
+  EXPECT_EQ(result.code, gamelink::actions::take_over_termination_code);
+  EXPECT_TRUE(result.disconnected);
+  EXPECT_TRUE(result.draining);
+  EXPECT_TRUE(result.forgotten);
+}
+
+TEST(StreamSessionTests, OrdinaryEndDisconnectsAtOnce) {
+  const auto result = stream::test_termination_reaches_client(0);
+  EXPECT_EQ(result.code, 0u);
+  EXPECT_TRUE(result.disconnected);
+  EXPECT_FALSE(result.draining);
+  EXPECT_TRUE(result.forgotten);
 }

@@ -217,7 +217,7 @@ TEST(GameLinkPermissionsDescribeTest, DescribesAMissingFileAsAllowingNothing) {
   EXPECT_EQ(description["warnings"], nlohmann::json::array());
   ASSERT_EQ(description["available"].size(), static_cast<std::size_t>(actions::action_e::count));
   EXPECT_EQ(description["available"][0], "status");
-  EXPECT_EQ(description["available"].back(), "steam_launch");
+  EXPECT_EQ(description["available"].back(), "take_over");
 }
 
 TEST(GameLinkPermissionsDescribeTest, DescribesEntriesWithTheirKnownPermissionsAndWarnings) {

@@ -1271,6 +1271,17 @@ namespace nvhttp {
    * @param request HTTP request data from the client.
    */
   /**
+   * @brief GameLink: the certificate a request's own connection verified with.
+   *
+   * @param request HTTPS request.
+   * @return PEM certificate, or an empty string if the connection is unknown.
+   */
+  std::string gamelink_request_cert(const req_https_t &request) {
+    const auto endpoint = request->remote_endpoint();
+    return gamelink::actions::peer_cert(gamelink::actions::peer_key(endpoint.address().to_string(), endpoint.port()));
+  }
+
+  /**
    * @brief GameLink: the paired client that owns a certificate.
    *
    * @param cert PEM certificate.
@@ -1293,8 +1304,24 @@ namespace nvhttp {
    * @return Its name and UUID, or empty fields if unknown.
    */
   gamelink::actions::client_t gamelink_client(const req_https_t &request) {
-    const auto endpoint = request->remote_endpoint();
-    return gamelink_client_for_cert(gamelink::actions::peer_cert(gamelink::actions::peer_key(endpoint.address().to_string(), endpoint.port())));
+    return gamelink_client_for_cert(gamelink_request_cert(request));
+  }
+
+  /**
+   * @brief GameLink: file a new stream under the client whose connection asked for it.
+   *
+   * @param launch_session Launch session made from the request; its certificate and client name are replaced.
+   * @param request The /launch or /resume request.
+   */
+  void gamelink_use_request_cert(rtsp_stream::launch_session_t &launch_session, const req_https_t &request) {
+    auto cert = gamelink::actions::stream_cert(gamelink_request_cert(request), launch_session.client_cert);
+    if (cert == launch_session.client_cert) {
+      return;
+    }
+    const auto client = gamelink_client_for_cert(cert);
+    BOOST_LOG(info) << "GameLink: stream request from \""sv << client.name << "\" arrived after another client's handshake; filing it under its own certificate"sv;
+    launch_session.client_cert = std::move(cert);
+    launch_session.client_name = client.name;
   }
 
   /**
@@ -1310,11 +1337,14 @@ namespace nvhttp {
     if (client.uuid.empty()) {
       answer = gamelink::actions::error_response(401, "Unknown client"sv);
     } else if (request->path == "/gamelink/status"sv) {
+      // The requester's own streams (a stale one not yet timed out) are counted apart, so a device reconnecting is
+      // not told that it is streaming somewhere else.
+      const auto streams = gamelink::actions::split_stream_clients(gamelink::actions::stream_clients(), gamelink_request_cert(request));
       std::vector<std::string> names;
-      for (const auto &cert : gamelink::actions::stream_clients()) {
+      for (const auto &cert : streams.others) {
         names.push_back(gamelink_client_for_cert(cert).name);
       }
-      answer = gamelink::actions::handle_status(client, names);
+      answer = gamelink::actions::handle_status(client, names, streams.own);
     } else {
       auto args = request->parse_query_string();
       const auto id = args.find("id"s);
@@ -1580,6 +1610,7 @@ namespace nvhttp {
 
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, args);
+    gamelink_use_request_cert(*launch_session, request);
 
     if (rtsp_stream::session_count() == 0) {
       // The display should be restored in case something fails as there are no other sessions.
@@ -1696,6 +1727,7 @@ namespace nvhttp {
       host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     }
     const auto launch_session = make_launch_session(host_audio, args);
+    gamelink_use_request_cert(*launch_session, request);
 
     if (no_active_sessions) {
       // We want to prepare display only if there are no active sessions at

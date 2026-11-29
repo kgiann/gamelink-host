@@ -25,6 +25,7 @@
 #include "src/gamelink/steam.h"
 #include "src/gamelink/stream_shell.h"
 #include "src/logging.h"
+#include "src/rtsp.h"
 
 using namespace std::literals;
 
@@ -54,6 +55,7 @@ namespace gamelink::actions {
       "close_window"sv,
       "steam_library"sv,
       "steam_launch"sv,
+      "take_over"sv,
     };
 
     /**
@@ -442,6 +444,26 @@ namespace gamelink::actions {
     return {streams.begin(), streams.end()};
   }
 
+  stream_split_t split_stream_clients(const std::vector<std::string> &certs, std::string_view own_cert) {
+    stream_split_t split;
+    for (const auto &cert : certs) {
+      if (!own_cert.empty() && cert == own_cert) {
+        ++split.own;
+      } else {
+        split.others.push_back(cert);
+      }
+    }
+    return split;
+  }
+
+  std::string stream_cert(std::string_view connection_cert, std::string_view last_verified) {
+    return std::string {connection_cert.empty() ? last_verified : connection_cert};
+  }
+
+  std::size_t rtsp_stream_control_t::end_all(std::uint32_t reason) {
+    return rtsp_stream::end_sessions(reason);
+  }
+
   bool is_steam_image(std::string_view image) {
     return std::ranges::find(steam_images, std::string_view {file_name(image)}) != steam_images.end();
   }
@@ -746,9 +768,10 @@ namespace gamelink::actions {
     return xml_response(tree, status_code);
   }
 
-  service_t::service_t(std::unique_ptr<backend_t> backend, std::unique_ptr<sleep_control_t> sleep, std::filesystem::path permissions_file, config_t options):
+  service_t::service_t(std::unique_ptr<backend_t> backend, std::unique_ptr<sleep_control_t> sleep, std::filesystem::path permissions_file, config_t options, std::unique_ptr<stream_control_t> streams):
       backend_ {std::move(backend)},
       sleep_ {std::move(sleep)},
+      streams_ {std::move(streams)},
       permissions_ {std::move(permissions_file)},
       options_ {options},
       quit_ {*backend_, options.quit_timeout} {
@@ -798,7 +821,7 @@ namespace gamelink::actions {
     return true;
   }
 
-  response_t service_t::status(const client_t &client, const std::vector<std::string> &stream_clients) {
+  response_t service_t::status(const client_t &client, const std::vector<std::string> &stream_clients, std::size_t own_streams) {
     response_t error;
     if (!allowed(client, action_e::status, error)) {
       return error;
@@ -831,6 +854,7 @@ namespace gamelink::actions {
     for (const auto &name : stream_clients) {
       clients.add("client", name);
     }
+    tree.put("root.own_stream", own_streams);
     return xml_response(tree, 200);
   }
 
@@ -894,6 +918,16 @@ namespace gamelink::actions {
         }
         result = "closed"sv;
         break;
+      case action_e::take_over:
+        {
+          // Ends the requester's own stale stream too: the new stream then starts with no other session, so the
+          // display is set up again for its resolution, frame rate and HDR while the game stays open.
+          const std::size_t ended = streams_ ? streams_->end_all(take_over_termination_code) : 0;
+          auto tree = action_tree(*action, ended > 0 ? "ended"sv : "none"sv);
+          tree.put("root.ended", ended);
+          BOOST_LOG(info) << "GameLink: action take_over from \""sv << client.name << "\": ended "sv << ended << " stream(s)"sv;
+          return xml_response(tree, 200);
+        }
       case action_e::status:
       case action_e::steam_library:
       case action_e::steam_launch:
@@ -1117,7 +1151,7 @@ namespace gamelink::actions {
   }
 
   std::unique_ptr<platf::deinit_t> init(const std::filesystem::path &permissions_file) {
-    auto service = std::make_shared<service_t>(make_platform_backend(), std::make_unique<shell_sleep_control_t>(), permissions_file, config);
+    auto service = std::make_shared<service_t>(make_platform_backend(), std::make_unique<shell_sleep_control_t>(), permissions_file, config, std::make_unique<rtsp_stream_control_t>());
     if (service->enabled()) {
       BOOST_LOG(info) << "GameLink: host actions enabled, permissions in "sv << permissions_file.string();
     }
@@ -1151,9 +1185,9 @@ namespace gamelink::actions {
     }
   }
 
-  response_t handle_status(const client_t &client, const std::vector<std::string> &stream_clients) {
+  response_t handle_status(const client_t &client, const std::vector<std::string> &stream_clients, std::size_t own_streams) {
     if (auto service = current()) {
-      return service->status(client, stream_clients);
+      return service->status(client, stream_clients, own_streams);
     }
     return error_response(404, "GameLink actions are disabled"sv);
   }

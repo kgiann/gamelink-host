@@ -7,6 +7,7 @@
 // standard includes
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -83,6 +84,7 @@ namespace gamelink::actions {
     close_window,  ///< Close the window in front, as Alt+F4 does.
     steam_library,  ///< Read the installed Steam library and its artwork.
     steam_launch,  ///< Start an installed Steam game.
+    take_over,  ///< End every running stream, so this client's stream gets the host to itself.
     count  ///< Number of actions; not an action.
   };
 
@@ -296,6 +298,71 @@ namespace gamelink::actions {
    * @return PEM certificates.
    */
   std::vector<std::string> stream_clients();
+
+  /**
+   * @brief Running streams split into the requesting client's own and other clients'.
+   */
+  struct stream_split_t {
+    std::vector<std::string> others;  ///< Certificates of other clients' streams, one per stream.
+    std::size_t own = 0;  ///< Streams of the requesting client: a stale stream the client has not yet timed out.
+  };
+
+  /**
+   * @brief Split stream certificates into the requester's own streams and other clients' streams.
+   *
+   * @param certs Certificates of running streams, from stream_clients().
+   * @param own_cert Certificate of the requesting client.
+   * @return The split; with an empty own_cert every stream counts as another client's.
+   */
+  stream_split_t split_stream_clients(const std::vector<std::string> &certs, std::string_view own_cert);
+
+  /**
+   * @brief Certificate to file a new stream under.
+   *
+   * The certificate of the connection that sent /launch or /resume names the client. The last certificate verified
+   * on any connection can be another client's, when its handshake landed between that connection's handshake and
+   * its request; then the second device's stream was filed under the first one's name and shared its controllers.
+   *
+   * @param connection_cert Certificate the request's own connection verified with; empty if unknown.
+   * @param last_verified Last certificate verified on any connection.
+   * @return connection_cert, or last_verified when it is unknown.
+   */
+  std::string stream_cert(std::string_view connection_cert, std::string_view last_verified);
+
+  /**
+   * @brief Termination code a stream's client gets when another device takes the stream over.
+   *
+   * An HRESULT the client's moonlight-common-c passes through unchanged (as a negative int) to its
+   * connectionTerminated callback: "GL" in the code field.
+   */
+  constexpr std::uint32_t take_over_termination_code = 0x80474C01;
+
+  /**
+   * @brief Ends running streams for take_over; by default every RTSP session.
+   */
+  class stream_control_t {
+  public:
+    /**
+     * @brief Destroy the stream control.
+     */
+    virtual ~stream_control_t() = default;
+
+    /**
+     * @brief End every running stream, keeping the app running, and wait until they have ended.
+     *
+     * @param reason Termination code sent to each stream's client.
+     * @return Number of streams ended.
+     */
+    virtual std::size_t end_all(std::uint32_t reason) = 0;
+  };
+
+  /**
+   * @brief Stream control that ends the host's RTSP sessions.
+   */
+  class rtsp_stream_control_t: public stream_control_t {
+  public:
+    std::size_t end_all(std::uint32_t reason) override;
+  };
 
   /**
    * @brief Identity of a process, safe against PID reuse.
@@ -744,8 +811,9 @@ namespace gamelink::actions {
      * @param sleep Sleep operations.
      * @param permissions_file Per-client permissions file.
      * @param options Options; `enabled` decides whether requests are served.
+     * @param streams Ends streams for take_over; null ends none.
      */
-    service_t(std::unique_ptr<backend_t> backend, std::unique_ptr<sleep_control_t> sleep, std::filesystem::path permissions_file, config_t options);
+    service_t(std::unique_ptr<backend_t> backend, std::unique_ptr<sleep_control_t> sleep, std::filesystem::path permissions_file, config_t options, std::unique_ptr<stream_control_t> streams = nullptr);
 
     /**
      * @brief Stop the quit worker, leaving a game that is being quit alone.
@@ -795,10 +863,11 @@ namespace gamelink::actions {
      * @brief Answer `/gamelink/status`.
      *
      * @param client Requesting client.
-     * @param stream_clients Names of the clients with a running stream.
+     * @param stream_clients Names of the other clients with a running stream, one per stream.
+     * @param own_streams Number of running streams of the requesting client itself.
      * @return The answer.
      */
-    response_t status(const client_t &client, const std::vector<std::string> &stream_clients);
+    response_t status(const client_t &client, const std::vector<std::string> &stream_clients, std::size_t own_streams = 0);
 
     /**
      * @brief Answer `/gamelink/action?id=`.
@@ -887,6 +956,7 @@ namespace gamelink::actions {
 
     std::unique_ptr<backend_t> backend_;  ///< Desktop operations.
     std::unique_ptr<sleep_control_t> sleep_;  ///< Sleep operations.
+    std::unique_ptr<stream_control_t> streams_;  ///< Ends streams for take_over; may be null.
     permission_store_t permissions_;  ///< Per-client permissions.
     config_t options_;  ///< Options.
 
@@ -945,10 +1015,11 @@ namespace gamelink::actions {
    * @brief Answer `/gamelink/status` with the process-wide service.
    *
    * @param client Requesting client.
-   * @param stream_clients Names of the clients with a running stream.
+   * @param stream_clients Names of the other clients with a running stream, one per stream.
+   * @param own_streams Number of running streams of the requesting client itself.
    * @return The answer; 404 before init().
    */
-  response_t handle_status(const client_t &client, const std::vector<std::string> &stream_clients);
+  response_t handle_status(const client_t &client, const std::vector<std::string> &stream_clients, std::size_t own_streams = 0);
 
   /**
    * @brief Answer `/gamelink/action?id=` with the process-wide service.

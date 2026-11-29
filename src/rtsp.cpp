@@ -635,6 +635,28 @@ namespace rtsp_stream {
     }
 
     /**
+     * @brief GameLink: stop every session, telling each client why, and wait for them to end.
+     *
+     * @param reason Termination code sent to each client.
+     * @return Number of sessions that were running or starting.
+     */
+    std::size_t clear_with_reason(std::uint32_t reason) {
+      auto lg = _session_slots.lock();
+      std::size_t ended = 0;
+      for (const auto &session : *_session_slots) {
+        if (stream::session::state(*session) != stream::session::state_e::STOPPING) {
+          ++ended;
+        }
+        stream::session::stop(*session, reason);
+      }
+      for (const auto &session : *_session_slots) {
+        stream::session::join(*session);
+      }
+      _session_slots->clear();
+      return ended;
+    }
+
+    /**
      * @brief Clear by cert state.
      *
      * @param cert Certificate data or object used by the operation.
@@ -729,6 +751,10 @@ namespace rtsp_stream {
   void terminate_sessions() {
     server.clear(true);
     input::terminate_gamepads();
+  }
+
+  std::size_t end_sessions(std::uint32_t reason) {
+    return server.clear_with_reason(reason);
   }
 
   /**

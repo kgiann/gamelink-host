@@ -134,6 +134,15 @@ namespace rtsp_stream {
    */
   void terminate_sessions();
   /**
+   * @brief GameLink: end every streaming session, keeping the app running, and wait until they have ended.
+   *
+   * Each client gets `reason` as its termination code. Clients' pads go with their sessions, as on a disconnect.
+   *
+   * @param reason Termination code sent to each client, as an HRESULT.
+   * @return Number of sessions ended (stopping ones not counted).
+   */
+  std::size_t end_sessions(std::uint32_t reason);
+  /**
    * @brief Terminate active sessions associated with a client certificate.
    *
    * @param cert Certificate data or object used by the operation.

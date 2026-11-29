@@ -75,7 +75,7 @@ import { apiFetch } from './fetch_utils'
 /** @brief Permission groups in display order; names the host adds later fall into "Other". */
 const permissionGroups = [
   { id: 'host', permissions: ['status', 'sleep', 'cancel_sleep'] },
-  { id: 'game', permissions: ['quit_game', 'focus_steam', 'close_window'] },
+  { id: 'game', permissions: ['quit_game', 'focus_steam', 'close_window', 'take_over'] },
   { id: 'steam', permissions: ['steam_library', 'steam_launch'] },
 ]
 

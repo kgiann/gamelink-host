@@ -10,6 +10,8 @@
 #include <future>
 #include <optional>
 #include <queue>
+#include <set>
+#include <thread>
 #include <utility>
 
 // lib includes
@@ -473,6 +475,8 @@ namespace stream {
     // ENet peer to session mapping for sessions with a peer connected
     sync_util::sync_t<std::map<net::peer_t, session_t *>> _peer_to_session;  ///< Peer to session.
 
+    std::set<net::peer_t> _draining;  ///< GameLink: peers of ended sessions disconnecting once their termination is acknowledged; control thread only.
+
     ENetAddress _addr;  ///< Local ENet address used by the control channel.
     net::host_t _host;  ///< ENet host object that owns the control socket.
   };
@@ -570,6 +574,7 @@ namespace stream {
     safe::signal_t controlEnd;  ///< Signal raised when the control channel exits.
 
     std::atomic<session::state_e> state;  ///< Current lifecycle state observed by stream workers.
+    std::atomic<std::uint32_t> termination_reason {0};  ///< GameLink: code sent to the client when the host ends this stream, or 0.
   };
 
   /**
@@ -764,6 +769,16 @@ namespace stream {
     auto res = enet_host_service(_host.get(), &event, (enet_uint32) timeout.count());
 
     if (res > 0) {
+      // GameLink: a peer whose session already ended is only waiting for its termination to be acknowledged.
+      if (const auto draining = _draining.find(event.peer); draining != _draining.end()) {
+        if (event.type == ENET_EVENT_TYPE_RECEIVE) {
+          enet_packet_destroy(event.packet);
+        } else if (event.type == ENET_EVENT_TYPE_DISCONNECT) {
+          _draining.erase(draining);
+        }
+        return;
+      }
+
       auto session = get_session(event.peer, event.data);
       if (!session) {
         BOOST_LOG(warning) << "Rejected connection from ["sv << platf::from_sockaddr((sockaddr *) &event.peer->address.address) << "]: it's not properly set up"sv;
@@ -1187,6 +1202,54 @@ namespace stream {
   }
 
   /**
+   * @brief Send a termination message with a reason code to a session's client.
+   *
+   * @param server Control server the session's peer is connected to.
+   * @param session Session with a connected control peer.
+   * @param reason HRESULT-style code; the client shows its own text for codes it knows.
+   */
+  void send_termination(control_server_t *server, session_t *session, std::uint32_t reason) {
+    control_terminate_t plaintext;
+    plaintext.header.type = packetTypes[IDX_TERMINATION];
+    plaintext.header.payloadLength = sizeof(plaintext.ec);
+    plaintext.ec = util::endian::big<uint32_t>(reason);
+
+    std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(sizeof(plaintext)) + crypto::cipher::tag_size>
+      encrypted_payload;
+
+    auto payload = encode_control(session, util::view(plaintext), encrypted_payload);
+    if (server->send(payload, session->control.peer)) {
+      TUPLE_2D(port, addr, platf::from_sockaddr_ex((sockaddr *) &session->control.peer->address.address));
+      BOOST_LOG(warning) << "Couldn't send termination code to ["sv << addr << ':' << port << ']';
+    }
+  }
+
+  /**
+   * @brief Disconnect an ended session's control peer.
+   *
+   * GameLink: a session the host ended on purpose (another device took over) first tells its client why. The
+   * disconnect then waits until the client has acknowledged that message: the client's ENet discards received
+   * messages it has not handed to Moonlight yet when a disconnect arrives, so an immediate disconnect lost the
+   * reason and the client showed error -1. Until its disconnect completes, the peer is ignored by iterate().
+   *
+   * @param server Control server the peer is connected to.
+   * @param session Ended session with a connected control peer, already removed from the peer map.
+   */
+  void end_control_peer(control_server_t *server, session_t *session) {
+    if (const auto reason = session->termination_reason.load(); reason != 0) {
+      // The client's own disconnect is never seen for this session; log it now so the log's count of connected
+      // clients (g1-build.sh reads it) stays right.
+      BOOST_LOG(info) << "CLIENT DISCONNECTED (ended by take over)"sv;
+      send_termination(server, session, reason);
+      enet_peer_disconnect_later(session->control.peer, 0);
+      server->_draining.insert(session->control.peer);
+      server->flush();
+      return;
+    }
+    enet_peer_disconnect_now(session->control.peer, 0);
+  }
+
+  /**
    * @brief Run the broadcast control-channel worker thread.
    *
    * @param server RTSP server instance handling the request.
@@ -1371,7 +1434,7 @@ namespace stream {
                 server->_peer_to_session->erase(session->control.peer);
               }
 
-              enet_peer_disconnect_now(session->control.peer, 0);
+              end_control_peer(server, session);
             }
 
             session->controlEnd.raise(true);
@@ -1416,26 +1479,13 @@ namespace stream {
     // reason: graceful termination
     std::uint32_t reason = 0x80030023;
 
-    control_terminate_t plaintext;
-    plaintext.header.type = packetTypes[IDX_TERMINATION];
-    plaintext.header.payloadLength = sizeof(plaintext.ec);
-    plaintext.ec = util::endian::big<uint32_t>(reason);
-
-    std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(sizeof(plaintext)) + crypto::cipher::tag_size>
-      encrypted_payload;
-
     auto lg = server->_sessions.lock();
     for (auto pos = std::begin(*server->_sessions); pos != std::end(*server->_sessions); ++pos) {
       auto session = *pos;
 
       // We may not have gotten far enough to have an ENet connection yet
       if (session->control.peer) {
-        auto payload = encode_control(session, util::view(plaintext), encrypted_payload);
-
-        if (server->send(payload, session->control.peer)) {
-          TUPLE_2D(port, addr, platf::from_sockaddr_ex((sockaddr *) &session->control.peer->address.address));
-          BOOST_LOG(warning) << "Couldn't send termination code to ["sv << addr << ':' << port << ']';
-        }
+        send_termination(server, session, reason);
       }
 
       session->shutdown_event->raise(true);
@@ -1548,6 +1598,77 @@ namespace stream {
   }
 
 #ifdef SUNSHINE_TESTS
+  termination_test_result_t test_termination_reaches_client(std::uint32_t reason) {
+    termination_test_result_t result;
+    control_server_t server;
+    if (server.bind(net::IPV4, 0)) {
+      return result;
+    }
+    ENetAddress bound {};
+    enet_socket_get_address(server._host->socket, &bound);
+    const auto port = ntohs(reinterpret_cast<sockaddr_in *>(&bound.address)->sin_port);
+
+    net::host_t client {enet_host_create(AF_INET, nullptr, 1, 1, 0, 0)};
+    ENetAddress target {};
+    enet_address_set_host(&target, "127.0.0.1");
+    enet_address_set_port(&target, port);
+    auto *to_server = enet_host_connect(client.get(), &target, 1, 0);
+    if (!client || !to_server) {
+      return result;
+    }
+
+    // Connect, taking the host's side of the connection straight from ENet (no session is set up).
+    ENetEvent event;
+    net::peer_t to_client = nullptr;
+    bool connected = false;
+    for (int i = 0; i < 200 && !(connected && to_client); ++i) {
+      if (enet_host_service(server._host.get(), &event, 5) > 0 && event.type == ENET_EVENT_TYPE_CONNECT) {
+        to_client = event.peer;
+      }
+      if (enet_host_service(client.get(), &event, 5) > 0 && event.type == ENET_EVENT_TYPE_CONNECT) {
+        connected = true;
+      }
+    }
+    if (!connected || !to_client) {
+      return result;
+    }
+
+    config_t config {};
+    rtsp_stream::launch_session_t launch_session {};
+    launch_session.gcm_key = crypto::aes_t(16, 0);
+    launch_session.iv = crypto::aes_t(16, 0);
+    auto session = session::alloc(config, launch_session);
+    session->control.peer = to_client;
+    session->termination_reason = reason;
+    end_control_peer(&server, session.get());
+    result.draining = server._draining.contains(to_client);
+
+    // Like Moonlight, read only after everything the host sent has arrived.
+    std::this_thread::sleep_for(50ms);
+    for (int i = 0; i < 200 && !result.disconnected; ++i) {
+      server.iterate(5ms);
+      while (enet_host_service(client.get(), &event, 0) > 0) {
+        if (event.type == ENET_EVENT_TYPE_RECEIVE) {
+          net::packet_t packet {event.packet};
+          // After the type: the payload length (2 bytes), then the big-endian code.
+          if (const auto message = parse_control_packet(*packet); message && message->first == packetTypes[IDX_TERMINATION] && message->second.size() >= sizeof(std::uint16_t) + sizeof(std::uint32_t)) {
+            std::uint32_t code;
+            std::memcpy(&code, message->second.data() + sizeof(std::uint16_t), sizeof(code));
+            result.code = util::endian::big<std::uint32_t>(code);
+          }
+        } else if (event.type == ENET_EVENT_TYPE_DISCONNECT) {
+          result.disconnected = true;
+        }
+      }
+    }
+    // The host forgets the peer once its disconnect completes.
+    for (int i = 0; i < 100 && !server._draining.empty(); ++i) {
+      server.iterate(5ms);
+    }
+    result.forgotten = server._draining.empty();
+    return result;
+  }
+
   /**
    * @brief Exercise production ping routing with concurrent loopback audio and video receives.
    * @param session_id_pings Use session-ID pings instead of legacy address-based pings.
@@ -2276,6 +2397,10 @@ namespace stream {
       return session.client_cert;
     }
 
+    std::uint32_t termination_reason(session_t &session) {
+      return session.termination_reason.load();
+    }
+
     /**
      * @brief Stop the active streaming session and prevent new packets from being queued.
      */
@@ -2288,6 +2413,14 @@ namespace stream {
       }
 
       session.shutdown_event->raise(true);
+    }
+
+    /**
+     * @brief GameLink: stop the session and give the control thread a termination code for its client.
+     */
+    void stop(session_t &session, std::uint32_t reason) {
+      session.termination_reason = reason;
+      stop(session);
     }
 
     /**

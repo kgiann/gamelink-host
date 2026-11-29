@@ -596,6 +596,32 @@ TEST_F(InputGamepadSessionTest, KeepsAReconnectedClientsGamepadsWhenItsStaleStre
   EXPECT_NE(input::alloc(std::make_shared<safe::mail_raw_t>(), session_id), live);
 }
 
+TEST_F(InputGamepadSessionTest, EndingOneClientsStreamLeavesAnotherClientsPads) {
+  // Two devices stream at once, each filed under its own certificate (the host no longer files a second device's
+  // stream under the last handshake's certificate, which made the two share one set of pads).
+  const std::string tv_id = "cert-apple-tv";
+  const std::string phone_id = "cert-iphone";
+  const platf::gamepad_arrival_t metadata {LI_CTYPE_XBOX, 0, 0};
+  auto tv = input::alloc(std::make_shared<safe::mail_raw_t>(), tv_id);
+  const auto tv_pad = input::testing::alloc_gamepad(tv, 0, metadata);
+  ASSERT_GE(tv_pad, 0);
+  auto phone = input::alloc(std::make_shared<safe::mail_raw_t>(), phone_id);
+  ASSERT_NE(phone, tv);
+  const auto phone_pad = input::testing::alloc_gamepad(phone, 0, metadata);
+  ASSERT_GE(phone_pad, 0);
+  EXPECT_NE(phone_pad, tv_pad);
+  const auto device_count = runtime().active_device_count();
+
+  // The iPhone's stream ends (it left, or was taken over): only its pad goes.
+  EXPECT_TRUE(input::detach(phone, phone_id, true));
+  EXPECT_EQ(input::testing::gamepad_id(phone, 0), -1);
+  EXPECT_EQ(input::testing::gamepad_id(tv, 0), tv_pad);
+  EXPECT_EQ(runtime().active_device_count(), device_count - 1);
+
+  EXPECT_TRUE(input::detach(tv, tv_id, true));
+  EXPECT_EQ(runtime().active_device_count(), device_count - 2);
+}
+
 TEST_F(InputGamepadSessionTest, DetachRetainsGamepadsForResumeUnlessTerminating) {
   const std::string session_id = "paused-client";
   auto stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), session_id);

@@ -410,6 +410,7 @@ overwritten. The file can still be edited by hand; the host also re-reads it whe
 | `close_window` | Close the window in front as Alt+F4 does (`WM_SYSCOMMAND`/`SC_CLOSE`), unless it is Steam's or the desktop's. |
 | `steam_library`| `/gamelink/steam/library`, `/gamelink/steam/art` and `/gamelink/steam/open`                           |
 | `steam_launch` | `/gamelink/steam/launch`; replacing a running game also needs `quit_game`                              |
+| `take_over`    | End every running stream (below) so the asking device's next stream gets the host to itself.           |
 
 ### Endpoints
 
@@ -423,11 +424,23 @@ unknown client, `403` not allowed, `404` actions off or unknown action, `409` re
   console user's `steam.exe`, from `ActiveProcess\pid`), `big_picture` (Big Picture is in front), `sleep_pending`,
   `sleep_in` (seconds, while pending), `quit_state` (`idle`, `closing`, `killing`, `launching` while a game switch
   waits to start the next game), `quit_result` (`closed`, `killed`,
-  `no_game`, `failed`, empty before the first quit; the last run's while one runs), and `clients` with one `client` per
-  running stream. Steam updates `RunningAppID` a second or two after a game exits, so poll rather than trust one answer.
+  `no_game`, `failed`, empty before the first quit; the last run's while one runs), `clients` with one `client` per
+  running stream of another device, and `own_stream` (the asking device's own streams, normally 0; 1 while a stale
+  stream of it has not timed out yet, up to the 10 s ping timeout). Steam updates `RunningAppID` a second or two after
+  a game exits, so poll rather than trust one answer.
 - `GET /gamelink/action?id=<permission>`: answers at once with `action` and `result` (`sleep`: `scheduled` plus
   `sleep_in`; `cancel_sleep`: `cancelled` or `none`; `quit_game`: `started` or `no_game`, or 409 while one runs;
-  `focus_steam`: `done`; `close_window`: `closed`, or 409 when Steam or the desktop is in front).
+  `focus_steam`: `done`; `close_window`: `closed`, or 409 when Steam or the desktop is in front; `take_over`: `ended`
+  or `none`, plus `ended` with the number of streams ended).
+
+**Take over.** A device calls `take_over` just before its own `/launch` or `/resume`. The host ends every stream,
+the asking device's stale one included, and answers once they have all ended; the app (Big Picture and the game)
+keeps running. Each ended device gets a control-stream termination with code `0x80474C01`, and the host disconnects
+it only once that message is acknowledged (an immediate disconnect makes the client's ENet drop it). moonlight-common-c
+hands the code to `connectionTerminated` unchanged (as the int -2142811135), so its app can say another device took over. Its
+pads leave with its stream. The asking device's stream then starts with no other session, so the display (the
+GameLink virtual display) is set up again for its resolution, frame rate and HDR. Without `take_over`, a second
+device joins the running display as upstream does: same mode and HDR as the first, scaled to its resolution.
 
 `/serverinfo` over HTTPS adds `<GameLinkActions>` with the comma-separated permissions of the asking client (empty
 when none or when the API is off), and `GameLinkFeatures` lists `actions` and `steam`. Over plain HTTP nothing is added, so
@@ -435,7 +448,8 @@ unpaired scanners learn nothing about it.
 
 The requesting client is identified by the certificate its own TLS connection verified with (one hook in the HTTPS
 server's handshake records it by peer address and port), not by upstream's last verified certificate, which can be
-another client's when two connect at once.
+another client's when two connect at once. `/launch` and `/resume` use it too, so a second device's stream is filed
+under its own certificate: its pads, its name in `clients`, and what ends with it.
 
 ### Steam library
 

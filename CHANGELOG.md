@@ -5,6 +5,20 @@ changed (with the files or identifiers involved), and how it was checked. Upstre
 
 ## [main]
 
+### Take over another device's stream
+- A device starting a stream while another one streamed joined that stream at the first device's resolution and
+  HDR, and leaving could unplug the other device's controller: on 2026-11-29 the iPhone's stream ended and the Apple
+  TV's pad 0 went with it. `/gamelink/status` also listed a device reconnecting over its own stale stream as another
+  device.
+- New permission-gated action `take_over` ends every stream with termination code `0x80474C01`, keeping the game
+  open, so the device's next stream sets the virtual display up at its own mode (`rtsp_stream::end_sessions`,
+  `stream::session::stop(session, reason)`). The ended device is disconnected only after it acknowledged the code,
+  since its ENet drops unread messages when a disconnect arrives. `/launch` and `/resume` file a stream under the certificate of their own
+  connection instead of the last one verified, so two devices no longer share pads. `clients` leaves out the asking
+  device's own streams, now counted in `own_stream`.
+- Unit tests for the action, the status split, the certificate choice, pads of two devices and the code reaching a
+  loopback client, run on g1. Live: the iPhone took over the Apple TV's 4K stream and got 1920x1080.
+
 ### Steam knows each controller by its own Bluetooth address
 - A GameLink pad's address came from its device node, so Steam saw "node 0", not the 8BitDo: names and settings
   followed the node, and every pad was "Nintendo Switch Pro Controller".

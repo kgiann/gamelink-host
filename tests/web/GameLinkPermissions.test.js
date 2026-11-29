@@ -9,7 +9,7 @@ import GameLinkPermissions from '../../src_assets/common/assets/web/GameLinkPerm
 import en from '../../src_assets/common/assets/web/public/assets/locale/en.json'
 import { apiFetch } from '../../src_assets/common/assets/web/fetch_utils'
 
-const available = ['status', 'sleep', 'cancel_sleep', 'quit_game', 'focus_steam', 'close_window', 'steam_library', 'steam_launch']
+const available = ['status', 'sleep', 'cancel_sleep', 'quit_game', 'focus_steam', 'close_window', 'steam_library', 'steam_launch', 'take_over']
 
 /**
  * @brief Translate with the English catalogue, falling back to the key like vue-i18n does.

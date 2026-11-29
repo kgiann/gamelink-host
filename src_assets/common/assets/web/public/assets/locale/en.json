@@ -585,6 +585,8 @@
     "steam_launch_desc": "Start an installed game; switching from a running game also needs Quit the game.",
     "steam_library": "Browse the Steam library",
     "steam_library_desc": "List the installed Steam games with their artwork, and open a game's page in Big Picture.",
+    "take_over": "Take over the stream",
+    "take_over_desc": "End another device's stream so this device streams at its own resolution, with the game left open.",
     "title": "GameLink app permissions",
     "uses_default": "Uses the default",
     "warnings": "Ignored in gamelink_permissions.json:"

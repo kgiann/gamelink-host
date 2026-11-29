@@ -9,6 +9,7 @@
 // standard includes
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -17,6 +18,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // local includes
@@ -223,6 +225,39 @@ namespace {
   };
 
   /**
+   * @brief State shared between a test and the fake stream control.
+   */
+  struct streams_state_t {
+    std::mutex mutex;  ///< Guards everything below.
+    std::size_t running = 0;  ///< Streams that end_all() ends.
+    std::vector<std::uint32_t> reasons;  ///< Reason of each end_all() call.
+  };
+
+  /**
+   * @brief Stream control that counts streams instead of ending RTSP sessions.
+   */
+  class fake_streams_t: public actions::stream_control_t {
+  public:
+    /**
+     * @brief Create a stream control over @p state.
+     *
+     * @param state Shared state.
+     */
+    explicit fake_streams_t(std::shared_ptr<streams_state_t> state):
+        state_ {std::move(state)} {
+    }
+
+    std::size_t end_all(std::uint32_t reason) override {
+      std::lock_guard lock {state_->mutex};
+      state_->reasons.push_back(reason);
+      return std::exchange(state_->running, 0);
+    }
+
+  private:
+    std::shared_ptr<streams_state_t> state_;  ///< Shared state.
+  };
+
+  /**
    * @brief Build a process for a snapshot.
    *
    * @param pid Process ID.
@@ -282,6 +317,7 @@ namespace {
       std::filesystem::remove(permissions_file_);
       desktop_ = std::make_shared<desktop_t>();
       sleep_ = std::make_shared<sleep_state_t>();
+      streams_ = std::make_shared<streams_state_t>();
     }
 
     /**
@@ -328,7 +364,7 @@ namespace {
      * @return New service.
      */
     std::unique_ptr<actions::service_t> make_service(actions::config_t options = {true, 1s}) {
-      return std::make_unique<actions::service_t>(std::make_unique<fake_backend_t>(desktop_), std::make_unique<fake_sleep_t>(sleep_), permissions_file_, options);
+      return std::make_unique<actions::service_t>(std::make_unique<fake_backend_t>(desktop_), std::make_unique<fake_sleep_t>(sleep_), permissions_file_, options, std::make_unique<fake_streams_t>(streams_));
     }
 
     /**
@@ -346,6 +382,7 @@ namespace {
     std::filesystem::path steam_root_;  ///< Temporary Steam folder from make_steam(), if any.
     std::shared_ptr<desktop_t> desktop_;  ///< Fake desktop.
     std::shared_ptr<sleep_state_t> sleep_;  ///< Fake sleep state.
+    std::shared_ptr<streams_state_t> streams_;  ///< Fake stream state.
     actions::client_t apple_tv_ {"GameLink - Apple TV", "11111111-1111-1111-1111-111111111111"};  ///< A client with every permission.
     actions::client_t iphone_ {"iPhone - GameLink", "22222222-2222-2222-2222-222222222222"};  ///< A client with some permissions.
     actions::client_t other_ {"batocera", "33333333-3333-3333-3333-333333333333"};  ///< A client that is not listed.
@@ -478,7 +515,7 @@ TEST(GameLinkActionsNamesTest, EveryActionHasANameThatParsesBack) {
 TEST(GameLinkActionsNamesTest, PermissionListFollowsActionOrder) {
   EXPECT_EQ(actions::permission_list(0), "");
   EXPECT_EQ(actions::permission_list(actions::bit(actions::action_e::sleep) | actions::bit(actions::action_e::status)), "status,sleep");
-  EXPECT_EQ(actions::permission_list(actions::all_permissions), "status,sleep,cancel_sleep,quit_game,focus_steam,close_window,steam_library,steam_launch");
+  EXPECT_EQ(actions::permission_list(actions::all_permissions), "status,sleep,cancel_sleep,quit_game,focus_steam,close_window,steam_library,steam_launch,take_over");
 }
 
 TEST(GameLinkActionsNamesTest, QuitStatesAndResultsHaveNames) {
@@ -603,6 +640,42 @@ TEST(GameLinkActionsStreamsTest, TracksOneEntryPerRunningStream) {
   actions::stream_client_stopped("cert-tv");
   actions::stream_client_stopped("cert-phone");
   EXPECT_EQ(actions::stream_clients().size(), before);
+}
+
+TEST(GameLinkActionsStreamsTest, SplitsTheRequestersOwnStreamsFromOtherClients) {
+  const std::vector<std::string> certs {"cert-tv", "cert-phone", "cert-tv"};
+  const auto phone = actions::split_stream_clients(certs, "cert-phone");
+  EXPECT_EQ(phone.own, 1u);
+  EXPECT_EQ(phone.others, (std::vector<std::string> {"cert-tv", "cert-tv"}));
+
+  const auto tv = actions::split_stream_clients(certs, "cert-tv");
+  EXPECT_EQ(tv.own, 2u);
+  EXPECT_EQ(tv.others, (std::vector<std::string> {"cert-phone"}));
+
+  // An unknown requester has no streams of its own.
+  const auto unknown = actions::split_stream_clients(certs, "");
+  EXPECT_EQ(unknown.own, 0u);
+  EXPECT_EQ(unknown.others, certs);
+  EXPECT_TRUE(actions::split_stream_clients({}, "cert-tv").others.empty());
+}
+
+TEST(GameLinkActionsStreamsTest, FilesAStreamUnderItsOwnConnectionsCertificate) {
+  // The iPhone's /resume, handled after the Apple TV's handshake made the TV's certificate the last verified one.
+  EXPECT_EQ(actions::stream_cert("cert-phone", "cert-tv"), "cert-phone");
+  EXPECT_EQ(actions::stream_cert("cert-tv", "cert-tv"), "cert-tv");
+  // A connection the peer map does not know keeps upstream's choice.
+  EXPECT_EQ(actions::stream_cert("", "cert-tv"), "cert-tv");
+}
+
+TEST(GameLinkActionsStreamsTest, TakeOverCodeReachesTheClientAsANegativeErrorCode) {
+  EXPECT_EQ(actions::take_over_termination_code, 0x80474C01u);
+  // moonlight-common-c passes unknown codes through unchanged; the client sees this int.
+  EXPECT_EQ(static_cast<std::int32_t>(actions::take_over_termination_code), -2142811135);
+}
+
+TEST(GameLinkActionsStreamsTest, RtspStreamControlEndsNothingWithoutSessions) {
+  actions::rtsp_stream_control_t control;
+  EXPECT_EQ(control.end_all(actions::take_over_termination_code), 0u);
 }
 
 TEST(GameLinkActionsProcessTest, ClassifiesSteamAndProtectedExecutables) {
@@ -918,6 +991,59 @@ TEST_F(GameLinkActionsTest, DestroyingTheServiceStopsAQuitInProgress) {
   EXPECT_FALSE(service->wait_quit_idle(50ms));
   service.reset();
   EXPECT_TRUE(desktop_->killed.empty());
+}
+
+TEST_F(GameLinkActionsTest, TakeOverEndsEveryStreamAndTellsTheirClientsWhy) {
+  write_permissions(R"({"clients": {"iPhone - GameLink": ["status", "take_over"]}})");
+  auto service = make_service();
+  streams_->running = 2;
+
+  const auto answer = service->action(iphone_, "take_over"s);
+  EXPECT_EQ(answer.status_code, 200);
+  EXPECT_NE(answer.body.find("<action>take_over</action>"), std::string::npos);
+  EXPECT_NE(answer.body.find("<result>ended</result>"), std::string::npos);
+  EXPECT_NE(answer.body.find("<ended>2</ended>"), std::string::npos);
+  EXPECT_EQ(streams_->reasons, (std::vector<std::uint32_t> {actions::take_over_termination_code}));
+
+  // Nothing left to end: still a success, so the client can start its stream either way.
+  const auto again = service->action(iphone_, "take_over"s);
+  EXPECT_EQ(again.status_code, 200);
+  EXPECT_NE(again.body.find("<result>none</result>"), std::string::npos);
+  EXPECT_NE(again.body.find("<ended>0</ended>"), std::string::npos);
+  // The game is left alone.
+  EXPECT_TRUE(desktop_->closed.empty());
+  EXPECT_TRUE(desktop_->killed.empty());
+}
+
+TEST_F(GameLinkActionsTest, TakeOverNeedsItsPermission) {
+  write_permissions(standard_permissions);
+  auto service = make_service();
+  streams_->running = 1;
+  EXPECT_EQ(service->action(iphone_, "take_over"s).status_code, 403);
+  EXPECT_EQ(service->action(other_, "take_over"s).status_code, 403);
+  EXPECT_TRUE(streams_->reasons.empty());
+  // "all" includes it.
+  EXPECT_EQ(service->action(apple_tv_, "take_over"s).status_code, 200);
+  EXPECT_EQ(streams_->reasons.size(), 1u);
+}
+
+TEST_F(GameLinkActionsTest, TakeOverWithoutStreamControlEndsNothing) {
+  write_permissions(standard_permissions);
+  auto service = std::make_unique<actions::service_t>(std::make_unique<fake_backend_t>(desktop_), std::make_unique<fake_sleep_t>(sleep_), permissions_file_, actions::config_t {true, 1s});
+  const auto answer = service->action(apple_tv_, "take_over"s);
+  EXPECT_EQ(answer.status_code, 200);
+  EXPECT_NE(answer.body.find("<result>none</result>"), std::string::npos);
+}
+
+TEST_F(GameLinkActionsTest, StatusCountsTheRequestersOwnStreamApart) {
+  write_permissions(standard_permissions);
+  auto service = make_service();
+  EXPECT_NE(service->status(iphone_, {}).body.find("<own_stream>0</own_stream>"), std::string::npos);
+
+  const auto answer = service->status(iphone_, {"GameLink - Apple TV"}, 1);
+  EXPECT_NE(answer.body.find("<clients><client>GameLink - Apple TV</client></clients>"), std::string::npos);
+  EXPECT_EQ(answer.body.find("<client>iPhone - GameLink</client>"), std::string::npos);
+  EXPECT_NE(answer.body.find("<own_stream>1</own_stream>"), std::string::npos);
 }
 
 TEST_F(GameLinkActionsTest, StatusReportsGameSleepQuitAndClients) {
